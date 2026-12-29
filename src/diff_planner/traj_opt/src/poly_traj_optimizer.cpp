@@ -134,13 +134,80 @@ namespace diff_planner
     } while ((flag_still_unsafe && restart_nums < 3) ||
              (flag_force_return && force_stop_type_ == STOP_FOR_REBOUND && rebound_times <= 20));
 
+    // A short, moving approach can run out of movable knots before a
+    // corner. Try a bounded lateral detour only for a single vehicle
+    // finishing at rest. Never use it to bypass a swarm constraint.
+    if (!flag_success && touch_goal_ && piece_num_ <= 3 && swarm_trajs_->empty() &&
+        !multitopology_data_.use_multitopology_trajs && finState.rightCols(2).isZero() &&
+        tryBrakingTurn(iniState, finState))
+    {
+      ROS_INFO("Found a collision-free braking turn");
+      return true;
+    }
     return flag_success;
   }
+
+  bool PolyTrajOptimizer::tryBrakingTurn(const Eigen::Matrix3d &head, const Eigen::Matrix3d &tail)
+  {
+    const Eigen::Vector3d start = head.col(0), goal = tail.col(0);
+    const Eigen::Vector3d lateral = Eigen::Vector3d::UnitZ().cross(goal - start);
+    const double speed = head.col(1).norm(), cell = grid_map_->getResolution();
+    if (speed < 0.1 || lateral.norm() < cell || max_jer_ <= 0 || max_acc_ <= 0 || max_vel_ <= 0 ||
+        grid_map_->getInflateOccupancy(start) || grid_map_->getInflateOccupancy(goal))
+      return false;
+
+    // Seed the first knot at half the incoming speed integrated over
+    // the braking interval. The spline, including this knot, is checked below.
+    const double brake_time = max(2 * speed / max_acc_, sqrt(8 * speed / max_jer_));
+    const Eigen::Vector3d brake = start + 0.5 * brake_time * head.col(1);
+    const double offset = max(2 * cell, obs_clearance_soft_);
+    const double cruise = max_vel_ / 1.6;
+    for (int sign : {1, -1})
+    {
+      const Eigen::Vector3d turn = brake + sign * offset * lateral.normalized();
+      const Eigen::Vector3d leg = (goal - turn) / 3;
+      if (leg.norm() < cell || grid_map_->getInflateOccupancy(turn))
+        continue;
+      Eigen::Matrix<double, 3, 4> knots;
+      knots << brake, turn, turn + leg, turn + 2 * leg;
+      Eigen::VectorXd times(5);
+      times << brake_time, offset / cruise, Eigen::Vector3d::Constant(leg.norm() / cruise);
+      jerkOpt_.reset(head, tail, 5);
+      jerkOpt_.generate(knots, times);
+      const auto path = jerkOpt_.getTraj();
+
+      // Bound the work and check far more densely than the control knots.
+      // Do not accelerate above the incoming speed when already over nominal.
+      const double limit = max(speed, max_vel_) + 1e-3;
+      const double step = min(0.01, 0.1 * cell / limit);
+      const double duration = path.getTotalDuration();
+      if (!std::isfinite(duration) || duration > 4096 * step)
+        continue;
+      bool clear = true;
+      for (double t = 0; t < duration; t += step)
+      {
+        const Eigen::Vector3d p = path.getPos(t);
+        if (!p.allFinite() || grid_map_->getInflateOccupancy(p) ||
+            !(path.getVel(t).norm() <= limit && path.getAcc(t).norm() <= max_acc_ &&
+              path.getJer(t).norm() <= max_jer_))
+        {
+          clear = false;
+          break;
+        }
+      }
+      std::vector<std::pair<int, int>> segments;
+      if (clear && checkDynamicFeasibility(jerkOpt_) &&
+          finelyCheckAndSetConstraintPoints(segments, jerkOpt_, true) == CHK_RET::OBS_FREE)
+        return true;
+    }
+    return false;
+  }
+
   bool PolyTrajOptimizer::checkDynamicFeasibility(const poly_traj::MinJerkOpt &pt_data)
   {
     poly_traj::Trajectory traj = pt_data.getTraj();
     Eigen::VectorXd durations = traj.getDurations();
-    const double RES = grid_map_->getResolution(), RES_2 = RES / 2;
+    const double RES = grid_map_->getResolution();
     double t_step = min(RES / max_vel_, durations.minCoeff() / max(cps_num_prePiece_, 1) / 1.5);
     double traj_duration = traj.getTotalDuration();
 
@@ -206,7 +273,7 @@ namespace diff_planner
       {
         if (touch_goal_ && pts_check.size() > 0)
         {
-          while (pts_check.back().size() == 0)
+          while (!pts_check.empty() && pts_check.back().empty())
           {
             pts_check.pop_back();
           }
@@ -265,6 +332,9 @@ namespace diff_planner
     Eigen::MatrixXd init_points = pt_data.getInitConstraintPoints(cps_num_prePiece_);
     poly_traj::Trajectory traj = pt_data.getTraj();
 
+    if (grid_map_->getInflateOccupancy(init_points.col(0)))
+      return CHK_RET::ERR;
+
     if (flag_first_init)
     {
       cps_.resize_cp(init_points.cols());
@@ -286,6 +356,7 @@ namespace diff_planner
       return CHK_RET::ERR;
     }
 
+    i_end = static_cast<int>(pts_check.size());
     for (int i = 0; i < i_end; ++i)
     {
       for (size_t j = 0; j < pts_check[i].size(); ++j)
@@ -334,6 +405,10 @@ namespace diff_planner
         }
       }
     }
+
+    // A run of occupied samples without a free exit cannot seed an A* detour.
+    if (flag_got_start || last_occ || (touch_goal_ && grid_map_->getInflateOccupancy(init_points.rightCols<1>())))
+      return CHK_RET::ERR;
 
     /* Collision free and return in advance */
     if (segment_ids.size() == 0)
@@ -451,6 +526,7 @@ namespace diff_planner
       for (int j = segment_ids[i].first + 1; j < segment_ids[i].second; ++j)
       {
         Eigen::Vector3d ctrl_pts_law(init_points.col(j + 1) - init_points.col(j - 1)), intersection_point;
+        bool found_intersection = false;
         int Astar_id = a_star_pathes[i].size() / 2, last_Astar_id; // Let "Astar_id = id_of_the_most_far_away_Astar_point" will be better, but it needs more computation
         double val = (a_star_pathes[i][Astar_id] - init_points.col(j)).dot(ctrl_pts_law), init_val = val;
         while (true)
@@ -485,17 +561,16 @@ namespace diff_planner
                  (ctrl_pts_law.dot(init_points.col(j) - a_star_pathes[i][Astar_id]) / ctrl_pts_law.dot(a_star_pathes[i][Astar_id] - a_star_pathes[i][last_Astar_id])) // = t
                 );
 
-            got_intersection_id = j;
+            found_intersection = true;
             break;
           }
         }
 
-        if (got_intersection_id >= 0)
+        if (found_intersection)
         {
           double length = (intersection_point - init_points.col(j)).norm();
           if (length > 1e-5)
           {
-            cps_.flag_temp[j] = true;
             for (double a = length; a >= 0.0; a -= grid_map_->getResolution())
             {
               bool occ = grid_map_->getInflateOccupancy((a / length) * intersection_point + (1 - a / length) * init_points.col(j));
@@ -504,15 +579,13 @@ namespace diff_planner
               {
                 if (occ)
                   a += grid_map_->getResolution();
+                got_intersection_id = j;
+                cps_.flag_temp[j] = true;
                 cps_.base_point[j].push_back((a / length) * intersection_point + (1 - a / length) * init_points.col(j));
                 cps_.direction[j].push_back((intersection_point - init_points.col(j)).normalized());
                 break;
               }
             }
-          }
-          else
-          {
-            got_intersection_id = -1;
           }
         }
       }
@@ -720,6 +793,7 @@ namespace diff_planner
         for (int j = segment_ids[i].first + 1; j < segment_ids[i].second; ++j)
         {
           Eigen::Vector3d ctrl_pts_law(cps_.points.col(j + 1) - cps_.points.col(j - 1)), intersection_point;
+          bool found_intersection = false;
           int Astar_id = a_star_pathes[i].size() / 2, last_Astar_id; // Let "Astar_id = id_of_the_most_far_away_Astar_point" will be better, but it needs more computation
           double val = (a_star_pathes[i][Astar_id] - cps_.points.col(j)).dot(ctrl_pts_law), init_val = val;
           while (true)
@@ -754,17 +828,16 @@ namespace diff_planner
                    (ctrl_pts_law.dot(cps_.points.col(j) - a_star_pathes[i][Astar_id]) / ctrl_pts_law.dot(a_star_pathes[i][Astar_id] - a_star_pathes[i][last_Astar_id])) // = t
                   );
 
-              got_intersection_id = j;
+              found_intersection = true;
               break;
             }
           }
 
-          if (got_intersection_id >= 0)
+          if (found_intersection)
           {
             double length = (intersection_point - cps_.points.col(j)).norm();
             if (length > 1e-5)
             {
-              cps_.flag_temp[j] = true;
               for (double a = length; a >= 0.0; a -= grid_map_->getResolution())
               {
                 bool occ = grid_map_->getInflateOccupancy((a / length) * intersection_point + (1 - a / length) * cps_.points.col(j));
@@ -773,15 +846,13 @@ namespace diff_planner
                 {
                   if (occ)
                     a += grid_map_->getResolution();
+                  got_intersection_id = j;
+                  cps_.flag_temp[j] = true;
                   cps_.base_point[j].push_back((a / length) * intersection_point + (1 - a / length) * cps_.points.col(j));
                   cps_.direction[j].push_back((intersection_point - cps_.points.col(j)).normalized());
                   break;
                 }
               }
-            }
-            else
-            {
-              got_intersection_id = -1;
             }
           }
         }
@@ -1462,7 +1533,44 @@ namespace diff_planner
     gradp.setZero();
     costp = 0;
 
-    // Obatacle cost
+    // Rebound directions are only generated after a collision. A currently
+    // free spline can still cut the corner of a partially observed post.
+    // Penalize proximity to the nearest inflated cell in this horizontal
+    // slice before the next scan fills in the missing edge. Inside a cell
+    // leave the escape direction to A*, and ignore virtual walls here.
+    const double cell = grid_map_->getResolution();
+    const double margin = min(obs_clearance_, 2 * cell);
+    if (margin > 0 && cps_.direction[i_dp].empty() && !grid_map_->getInflateOccupancy(p))
+    {
+      const Eigen::Vector2d origin = (p.head<2>() / cell).array().floor() * cell;
+      const int radius = static_cast<int>(ceil(margin / cell));
+      double best_sq = margin * margin;
+      Eigen::Vector2d away = Eigen::Vector2d::Zero();
+      for (int x = -radius; x <= radius; ++x)
+        for (int y = -radius; y <= radius; ++y)
+        {
+          const Eigen::Vector2d low = origin + cell * Eigen::Vector2d(x, y);
+          const Eigen::Vector2d delta = p.head<2>() - p.head<2>().cwiseMax(low).cwiseMin((low.array() + cell).matrix());
+          const double sq = delta.squaredNorm();
+          if (sq >= best_sq)
+            continue;
+          const Eigen::Vector3d probe(low.x() + 0.5 * cell, low.y() + 0.5 * cell, p.z());
+          if (grid_map_->getInflateOccupancy(probe) > 0)
+          {
+            away = delta;
+            best_sq = sq;
+          }
+        }
+      if (best_sq > 1e-12 && best_sq < margin * margin)
+      {
+        const double distance = sqrt(best_sq), error = margin - distance;
+        costp = wei_obs_ * error * error * error;
+        gradp.head<2>() = -3 * wei_obs_ * error * error * away / distance;
+        ret = true;
+      }
+    }
+
+    // A* rebound constraints
     for (size_t j = 0; j < cps_.direction[i_dp].size(); ++j)
     {
       Eigen::Vector3d ray = (p - cps_.base_point[i_dp][j]);
