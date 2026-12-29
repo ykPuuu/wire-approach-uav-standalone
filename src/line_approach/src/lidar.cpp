@@ -305,6 +305,7 @@ std::vector<Wire> extract_wires(const Cloud& world, const Vec& top, const Config
   // Compare fitted evidence across strips before assigning returns globally.
   struct Proposal { Model model; double score; };
   std::vector<Proposal> proposals;
+  proposals.reserve(32);
   const double turn = previous ? std::remainder(previous->yaw - cfg.prior_yaw, 2 * pi) : 0;
   if (previous && std::abs(turn) < pi / 2) {
     const Vec d = previous->foot_world - top;
@@ -317,6 +318,7 @@ std::vector<Wire> extract_wires(const Cloud& world, const Vec& top, const Config
       proposals.push_back({t, wire.inliers * (1 - wire.rms / cfg.inlier_m)});
   }
   Points local;
+  local.reserve(roi.size());
   for (const auto& s : vote(roi, cfg)) {
     local.clear();
     for (const auto& p : roi) {

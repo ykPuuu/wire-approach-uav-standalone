@@ -104,8 +104,12 @@ bool Perception::accumulate(const Frame& f, const Vec& top) {
 // a shortfall is implausible for a Poisson count (Chernoff bound below 1e-4, evaluated
 // as a logarithm so dense windows cannot underflow). Sparse returns take longer to judge.
 bool Perception::still_visible(const Wire& w) const {
+  // A single scan cannot provide evidence of a disappearing wire. Avoid the
+  // allocation and full scan walk in this common cold-start case.
+  if (scans_.size() < 2) return true;
   const Vec axis(std::cos(w.yaw), std::sin(w.yaw), 0), side = left(w.yaw);
   std::vector<int> counts;
+  counts.reserve(scans_.size());
   int total = 0;
   for (const auto& scan : scans_) {
     if (scan.stamp < scans_.back().stamp - window_) continue;
