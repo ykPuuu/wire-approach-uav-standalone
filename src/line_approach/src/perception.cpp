@@ -63,23 +63,40 @@ void Perception::reset() {
   anchored_ = false;
   have_image_track_ = false;
   scans_.clear();
+  history_points_ = 0;
 }
 
-Cloud Perception::accumulate(const Frame& f, const Vec& top) {
+bool Perception::accumulate(const Frame& f, const Vec& top) {
   Scan scan{f.stamp, {}};
+  while (!scans_.empty() && scans_.front().stamp < f.stamp - cfg_.window_s) {
+    history_points_ -= scans_.front().points.size();
+    if (scans_.front().points.capacity() <= 65536)
+      scan.points.swap(scans_.front().points);
+    scans_.pop_front();
+  }
+  scan.points.clear();
+  if (scans_.size() >= max_scans) return false;
   const double reach = std::hypot(cfg_.roi_along, cfg_.roi_cross) + 1;
   for (const auto& p : f.points_world) {
     const Vec d = p - top;
-    if (d.allFinite() && std::abs(d.z()) < cfg_.roi_above + 1 && d.head<2>().norm() < reach)
+    if (d.allFinite() && std::abs(d.z()) < cfg_.roi_above + 1 && d.head<2>().norm() < reach) {
+      if (history_points_ + scan.points.size() >= max_history_points) return false;
       scan.points.push_back(p);
+    }
   }
+  if (scan.points.capacity() > std::max<std::size_t>(256, 2 * scan.points.size()))
+    Cloud(scan.points).swap(scan.points);
+  history_points_ += scan.points.size();
   scans_.push_back(std::move(scan));
-  while (scans_.front().stamp < f.stamp - cfg_.window_s) scans_.pop_front();
-  Cloud merged;
+  merged_.clear();
+  std::size_t size = 0;
+  for (const auto& s : scans_)
+    if (s.stamp >= f.stamp - window_) size += s.points.size();
+  if (size > merged_.capacity()) merged_.reserve(size + size / 4);
   for (const auto& s : scans_)
     if (s.stamp >= f.stamp - window_)
-      merged.insert(merged.end(), s.points.begin(), s.points.end());
-  return merged;
+      merged_.insert(merged_.end(), s.points.begin(), s.points.end());
+  return true;
 }
 
 // A window keeps fitting a wire that has already vanished. Compare the returns in
@@ -95,8 +112,10 @@ bool Perception::still_visible(const Wire& w) const {
     int n = 0;
     for (const auto& p : scan.points) {
       const Vec d = p - w.foot_world;
+      const double cross = side.dot(d);
+      if (std::abs(cross) > cfg_.inlier_m) continue;
       const double s = axis.dot(d);
-      n += std::hypot(side.dot(d), d.z() - s * (w.slope + w.sag * s)) <= cfg_.inlier_m;
+      n += std::hypot(cross, d.z() - s * (w.slope + w.sag * s)) <= cfg_.inlier_m;
     }
     counts.push_back(n);
     total += n;
@@ -129,6 +148,7 @@ Result Perception::update(const Frame& f) {
     hits_ = 0;
     have_image_track_ = false;
     scans_.clear();
+    history_points_ = 0;
   }
   last_stamp_ = f.stamp;
   if (!rigid(f.world_from_body) || f.world_from_body.linear().col(0).head<2>().norm() < 1e-4)
@@ -139,8 +159,14 @@ Result Perception::update(const Frame& f) {
   const auto start_lidar = Clock::now();
   const bool window = cfg_.window_s > 0;
   if (hits_ == 0) window_ = cfg_.window_s;
+  if (window && !accumulate(f, top)) {
+    // Never fit a truncated window, which might conceal another wire.
+    scans_.clear();
+    history_points_ = 0;
+    return reject(Status::invalid);
+  }
   const auto wires = window
-      ? extract_wires(accumulate(f, top), top, cfg_,
+      ? extract_wires(merged_, top, cfg_,
                       hits_ > 0 ? &track_ : anchored_ ? &anchor_ : nullptr)
       : extract_wires(f.points_world, top, cfg_);
   out.lidar_ms = std::chrono::duration<double, std::milli>(Clock::now() - start_lidar).count();
@@ -165,18 +191,21 @@ Result Perception::update(const Frame& f) {
       runner = std::min(runner, cost);
     }
   }
-  if (!best) {
-    // One failed fit is not evidence of a loss. Only the fit may fail: too few recent
-    // returns, a rival wire or an image conflict still require full confirmation.
+  // A failed fit or a shortfall of returns gives no pose for this frame, but one such frame is not
+  // evidence of a loss: the shortfall test alone misfires in about 2 % of missions. If the same wire
+  // passes again within max_age it resumes. For a wire that is gone the shortfall only grows.
+  // A rival wire or an image conflict still requires full confirmation.
+  const auto miss = [&] {
     const double resume = hits_ >= cfg_.confirm_frames ? f.stamp + cfg_.max_age : resume_until_;
     reject(Status::no_target);
     resume_until_ = resume;
     return out;
-  }
+  };
+  if (!best) return miss();
   if (runner - score <= cfg_.ambiguity_margin) return reject(Status::ambiguous);
 
   const Wire& w = *best;
-  if (window && !still_visible(w)) return reject(Status::no_target);
+  if (window && !still_visible(w)) return miss();
   if (window)
     window_ = std::clamp((window_ + 0.1) * cfg_.window_inliers / w.inliers,
                          std::min(0.5, cfg_.window_s), cfg_.window_s);
