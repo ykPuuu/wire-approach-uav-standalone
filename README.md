@@ -1,6 +1,6 @@
-# wire-approach-uav
+# wire-approach-uav-standalone
 
-让无人机自主飞到**不带电**导线的正下方并平稳悬停。本仓库是 [DifferentialRobotics/Diff-Planner](https://github.com/DifferentialRobotics/Diff-Planner) 的 fork：转场避障沿用 Diff-Planner，最后一段的找线与接近由独立的 [`line_approach`](src/line_approach/README.md) 包负责。
+让无人机自主飞到**不带电**导线的正下方并平稳悬停。本项目基于 [DifferentialRobotics/Diff-Planner](https://github.com/DifferentialRobotics/Diff-Planner) 独立维护。转场避障沿用 Diff-Planner，最后一段的找线与接近由独立的 [`line_approach`](src/line_approach/README.md) 包负责。
 
 > **目前完成了找线、接近控制和 ROS1 节点，只在仿真和合成录包中测试过，还不能用于实飞。**
 
@@ -35,8 +35,8 @@
 在 Ubuntu 20.04 + ROS Noetic 下运行全部验证，约 10 分钟，不需要飞控、雷达或相机：
 
 ```bash
-git clone https://github.com/ykPuuu/wire-approach-uav.git
-cd wire-approach-uav
+git clone https://github.com/ykPuuu/wire-approach-uav-standalone.git
+cd wire-approach-uav-standalone
 git submodule update --init src/realflight_modules/px4ctrl
 cd src/line_approach
 source /opt/ros/noetic/setup.bash
@@ -47,6 +47,6 @@ bash tools/verify.sh
 
 ## 来源与许可
 
-本仓库 fork 自 [DifferentialRobotics/Diff-Planner](https://github.com/DifferentialRobotics/Diff-Planner)，后者基于浙江大学 FAST-Lab 的 [EGO-Planner-v2](https://github.com/ZJU-FAST-Lab/EGO-Planner-v2)，感谢两个项目的开源贡献。避障规划的编译、仿真和实机使用方法见[上游说明](https://github.com/DifferentialRobotics/Diff-Planner#readme)。
+本项目源自 [DifferentialRobotics/Diff-Planner](https://github.com/DifferentialRobotics/Diff-Planner)，后者基于浙江大学 FAST-Lab 的 [EGO-Planner-v2](https://github.com/ZJU-FAST-Lab/EGO-Planner-v2)，感谢两个项目的开源贡献。避障规划的编译、仿真和实机使用方法见[上游说明](https://github.com/DifferentialRobotics/Diff-Planner#readme)。
 
 本项目按 [GPL-3.0](LICENSE) 发布。
