@@ -157,6 +157,8 @@ namespace diff_planner
     }
 
     /*** STEP 3: Store and display results ***/
+    if (flag_success)
+      flag_success = setLocalTrajFromOpt(best_MJO, touch_goal);
     cout << "Success=" << (flag_success ? "yes" : "no") << endl;
     if (flag_success)
     {
@@ -171,7 +173,6 @@ namespace diff_planner
       //      << ",optimize:" << t_opt.toSec()
       //      << ",avg_time=" << sum_time / count_success << endl;
 
-      setLocalTrajFromOpt(best_MJO, touch_goal);
       cstr_pts = best_MJO.getInitConstraintPoints(ploy_traj_opt_->get_cps_num_prePiece_());
       visualization_->displayOptimalList(cstr_pts, 0);
 
@@ -250,7 +251,6 @@ namespace diff_planner
       if (piece_nums < 2)
         piece_nums = 2;
       double piece_dur = init_of_init_totaldur / (double)piece_nums;
-      piece_dur_vec.resize(piece_nums);
       piece_dur_vec = Eigen::VectorXd::Constant(piece_nums, ts);
       innerPs.resize(3, piece_nums - 1);
       int id = 0;
@@ -372,12 +372,11 @@ namespace diff_planner
     Eigen::MatrixXd cps = opt.getInitConstraintPoints(getCpsNumPrePiece());
     PtsChk_t pts_to_check;
     bool ret = ploy_traj_opt_->computePointsToCheck(traj, ConstraintPoints::two_thirds_id(cps, touch_goal), pts_to_check);
-    if (ret && pts_to_check.size() >= 1 && pts_to_check.back().size() >= 1)
-    {
-      traj_.setLocalTraj(traj, pts_to_check, ros::Time::now().toSec());
-    }
+    if (!ret || pts_to_check.empty() || pts_to_check.back().empty())
+      return false;
 
-    return ret;
+    traj_.setLocalTraj(traj, pts_to_check, ros::Time::now().toSec());
+    return true;
   }
 
   bool DiffPlannerManager::EmergencyStop(Eigen::Vector3d stop_pos)

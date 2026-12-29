@@ -153,6 +153,8 @@ namespace diff_planner
     std::vector<ConstraintPoints> distinctiveTrajs(vector<std::pair<int, int>> segments);
 
   private:
+    bool tryBrakingTurn(const Eigen::Matrix3d &head, const Eigen::Matrix3d &tail);
+
     /* callbacks by the L-BFGS optimizer */
     static double costFunctionCallback(void *func_data, const double *x, double *grad, const int n);
 

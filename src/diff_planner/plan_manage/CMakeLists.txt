@@ -55,3 +55,8 @@ target_link_libraries(traj_server ${catkin_LIBRARIES})
 # add_executable(monitor_node src/monitor_node.cpp)
 # target_link_libraries(monitor_node ${catkin_LIBRARIES})
 
+
+if(CATKIN_ENABLE_TESTING)
+  add_executable(replan_corner_check EXCLUDE_FROM_ALL tests/replan_corner.cpp src/planner_manager.cpp)
+  target_link_libraries(replan_corner_check ${catkin_LIBRARIES})
+endif()

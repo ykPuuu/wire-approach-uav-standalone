@@ -1,0 +1,5 @@
+CORNER dense start=-2.75315 -3.56902  4.79633 expected=detour replans=0 hits=0 pass=0
+CORNER dense start=-2.59909 -3.49446  4.76621 expected=reject replans=0 hits=0 pass=1
+CORNER sparse start=-2.75315 -3.56902  4.79633 expected=detour replans=5 hits=0 pass=1
+CORNER sparse start=-2.59909 -3.49446  4.76621 expected=detour replans=6 hits=0 pass=1
+CORNER late start=-3.29074 -3.89716  4.84412 expected=detour replans=2 hits=0 pass=0

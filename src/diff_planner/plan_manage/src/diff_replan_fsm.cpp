@@ -590,7 +590,7 @@ namespace diff_planner
 
     for (int i = 0; i < trial_times; i++)
     {
-      if (callReboundReplan(true, flag_random_poly_init))
+      if (callReboundReplan(true, flag_random_poly_init || i > 0))
       {
         return true;
       }
