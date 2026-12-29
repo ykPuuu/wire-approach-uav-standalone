@@ -1,0 +1,34 @@
+full-601-false pass
+full-602-true pass
+full-603-false pass
+full-604-true pass
+full-605-false pass
+full-606-true pass
+full-607-false pass
+full-608-true pass
+full-609-false pass
+full-610-true pass
+full-611-false pass
+full-612-true pass
+full-613-false pass
+full-614-true pass
+full-615-false pass
+full-616-true pass
+full-617-false pass
+full-618-true pass
+full-619-false pass
+full-620-true pass
+  transit_m            7.3006 ..   8.3820
+  home_m               0.0421 ..   0.0832
+  min_gap_m            0.9706 ..   0.9933
+  fence_m              1.0721 ..   1.5152
+  hover_lateral_m      0.0071 ..   0.0226
+  hover_gap_m          0.0067 ..   0.0294
+  climb_mps            0.2113 ..   0.2468
+  final_climb_mps      0.0630 ..   0.0970
+  command_accel        0.2201 ..   0.2236
+  handover_jump_m      0.0000 ..   0.0009
+  yaw_jump_rad         0.0000 ..   0.0009
+  first_offset_m       0.0050 ..   0.0124
+  first_yaw_rad        0.0008 ..   0.0467
+independent full-mission audit: 20/20 pass
