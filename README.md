@@ -20,7 +20,7 @@
 | 1 | 离线找线：雷达为主，近距离可用彩色图交叉检查 | 仿真 1～4 m 达标，5 m 未达标 |
 | 2 | [接近控制与闭环仿真](src/line_approach/docs/approach.md) | 仿真达标，抗强阵风能力有限 |
 | 3 | [ROS1 在线节点与控制权交接](src/line_approach/docs/nodes.md) | 仿真与回放通过，未上机 |
-| 4 | [全流程仿真](src/line_approach/docs/full_mission.md) | **验收未通过**。固定步长复核 19/20，已单独修复并复测 620 号，待重新连续跑满 20 次 |
+| 4 | [全流程仿真](src/line_approach/docs/full_mission.md) | 固定步长连续 20/20 通过，实时模式与实机仍未验证 |
 | 5 | Jetson Orin Nano 上机与外场测试 | 未开始 |
 
 阶段 1 的基准测试按 Mid-360 的稀疏点云、15° 前倾安装和 18 mm 线径建模，目标是识别率不低于 95%。
