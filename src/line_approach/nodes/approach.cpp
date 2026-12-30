@@ -13,8 +13,8 @@ using namespace line_approach;
 using namespace line_approach::timing;
 using quadrotor_msgs::PositionCommand;
 
-namespace "
-ApproachConfig load(ros::NodeHandle& nh) "
+namespace {
+ApproachConfig load(ros::NodeHandle& nh) {
   ApproachConfig c;
   std::string path;
   if (!nh.getParam("config", path)) throw std::invalid_argument("~config is required");
@@ -53,7 +53,9 @@ ApproachConfig load(ros::NodeHandle& nh) "
       {"start_margin", &c.start_margin}, {"final_slack", &c.final_slack},
       {"hover_trim_boost", &c.hover_trim_boost},
       {"fence_retreat_margin", &c.fence_retreat_margin},
-      {"max_target_gap", &c.max_target_gap}, {"gap_rate", &c.gap_rate}};
+      {"max_target_gap", &c.max_target_gap}, {"gap_rate", &c.gap_rate},
+      {"kf_meas_pos", &c.kf_meas_pos}, {"kf_proc_pos", &c.kf_proc_pos},
+      {"kf_meas_yaw", &c.kf_meas_yaw}, {"kf_proc_yaw", &c.kf_proc_yaw}};
   // A misspelt safety limit must not fall back to its default unnoticed.
   XmlRpc::XmlRpcValue all;
   if (!nh.getParam("approach", all) || all.getType() != XmlRpc::XmlRpcValue::TypeStruct)

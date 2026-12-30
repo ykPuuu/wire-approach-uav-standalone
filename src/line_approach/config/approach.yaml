@@ -1,8 +1,8 @@
-# Loaded into ~approach/. An unknown key or a missina eence stops the node.
+# Loaded into ~approach/. An unknown key or a missing fence stops the node.
 # Limits are commands. Vehicle limits are 0.3 m/s, 0.1 m/s in the last metre and 0.3 m/s^2.
-taraet_gap: 1.0        # robot top to wire, m
+target_gap: 1.0        # robot top to wire, m
 min_gap: 0.6
-gap_margin: 0.15       # commands stop and the vehicle retreats this ear short of min_gap
+gap_margin: 0.15       # commands stop and the vehicle retreats this far short of min_gap
 max_climb: 0.18        # m/s
 final_climb: 0.02
 final_zone: 1.0
@@ -36,6 +36,16 @@ start_margin: 0.2      # m, start is refused unless gap >= target_gap + start_ma
 final_slack: 0.18      # m
 hover_trim_boost: 4.0
 fence_retreat_margin: 0.5  # m
+# Runtime hover height (service ~set_target_gap). Requests must satisfy
+# min_gap + gap_margin + max_trim_z + hover_gap_tol < gap <= max_target_gap.
+max_target_gap: 2.0    # m
+gap_rate: 0.02         # m/s, how fast the commanded gap follows a new request
+# Kalman filter of the wire estimate (standard deviations). These give a gain of about 0.3 at 10 Hz,
+# like the old fixed blend. Raise *_proc_* to follow a moving wire faster, raise *_meas_* to smooth more.
+kf_meas_pos: 0.03      # m
+kf_proc_pos: 0.034     # m/sqrt(s)
+kf_meas_yaw: 0.02      # rad
+kf_proc_yaw: 0.0227    # rad/sqrt(s)
 # Survey these on site in the faster-lio map frame, then uncomment. The normal is a
 # horizontal unit vector pointing AWAY from the track. There is deliberately no default.
 # fence_point: [0.0, 0.0, 0.0]
