@@ -380,6 +380,24 @@ void run() {
           (!raw_v.found || std::abs(raw_v.lateral - y_true) > std::abs(corr_v.lateral - y_true)),
           "camera distortion coefficients undistort wire observations");
   }
+
+  // A bright line on a dark background is found only when vision_bright_lines is set.
+  {
+    Config bc;
+    Frame bf = sample();
+    bf.bgr = cv::Mat(480, 640, CV_8UC3, cv::Scalar(60, 60, 60));
+    const int u = cvRound(319.5 + 450 * 0.15 / 1.8);
+    cv::line(bf.bgr, {u, 0}, {u, 479}, cv::Scalar(235, 235, 235), 4);
+    Wire w{};
+    w.foot_world = Vec(0, 0.15, 4);
+    w.yaw = 0;
+    const auto off = detect_image(bf, w, bc);
+    bc.vision_bright_lines = true;
+    const auto on = detect_image(bf, w, bc);
+    check(!off.found && on.found && std::abs(on.lateral - 0.15) < 0.01,
+          "bright wire is detected only when vision_bright_lines is on");
+    check(detect_image(sample(), w, bc).found, "dark wire is still detected with bright lines enabled");
+  }
 }
 }  // namespace
 

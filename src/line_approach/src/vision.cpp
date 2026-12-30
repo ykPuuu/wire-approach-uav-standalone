@@ -165,14 +165,21 @@ Vision detect_image(const Frame& frame, const Wire& lidar, const Config& cfg) {
       const int rgt = std::max(grey[i + radius], grey[i + radius / 2]);
       return std::min(l, rgt) - grey[i] > 24;
     };
+    // Same test for a line brighter than both sides.
+    const auto bright = [&](int i) {
+      const int l = std::min(grey[i - radius], grey[i - radius / 2]);
+      const int rgt = std::min(grey[i + radius], grey[i + radius / 2]);
+      return grey[i] - std::max(l, rgt) > 24;
+    };
+    const auto marked = [&](int i) { return dark(i) || (cfg.vision_bright_lines && bright(i)); };
     const auto start = samples.size();
     for (int i = radius; i < length - radius;) {
-      if (!dark(i)) {
+      if (!marked(i)) {
         ++i;
         continue;
       }
       const int first = i;
-      while (i < length - radius && dark(i)) ++i;
+      while (i < length - radius && marked(i)) ++i;
       if (i - first > radius) continue;
       const double mid = 0.5 * (first + i - 1);
       const double u = rows ? mid : r, v = rows ? r : mid;
