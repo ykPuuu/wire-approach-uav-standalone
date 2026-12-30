@@ -2,6 +2,7 @@
 
 #include <Eigen/Geometry>
 #include <opencv2/core.hpp>
+#include <array>
 #include <cstddef>
 #include <limits>
 #include <string>
@@ -18,6 +19,8 @@ inline constexpr double nan_value = std::numeric_limits<double>::quiet_NaN();
 struct Camera {
   double fx = 450, fy = 450, cx = 319.5, cy = 239.5;
   int width = 640, height = 480;
+  // Optional Brown-Conrady distortion (k1, k2, p1, p2, k3). All zero means rectified pinhole.
+  std::array<double, 5> distortion = {0, 0, 0, 0, 0};
   // Optical axes right, down, forward. Default upward with image top at body +X.
   Pose body_from_camera = [] {
     Pose t = Pose::Identity();
@@ -30,11 +33,15 @@ struct Config {
   bool enable_vision = true;
   Camera camera;
   Vec robot_top_body = Vec(0, 0, 0.3);
+  // Optional calibrated rigid transform mapping IMU-frame points into body FLU.
+  Pose body_from_imu = Pose::Identity();
+  bool has_body_from_imu = false;
   // Surveyed point near target span and approximate horizontal direction.
   Vec prior_world = Vec(0, 0, 4);
   double prior_yaw = 0;
   double prior_lateral_gate = 0.65, prior_height_gate = 0.65;
   double prior_yaw_gate = 0.35, ambiguity_margin = 0.20;
+  double track_lateral_gate = 0.18, track_yaw_gate = 0.14;
   double roi_along = 6.0, roi_cross = 3.0, roi_above = 7.0;
   double inlier_m = 0.045, min_span = 2.2;
   int min_inliers = 16;

@@ -14,6 +14,11 @@ Config load_config(const std::string& path) {
     value = root[key].as<T>();
     root.remove(key);
   };
+  auto read_optional = [&](const char* key, auto& value) -> bool {
+    if (!root[key]) return false;
+    read(key, value);
+    return true;
+  };
   auto vec = [&](const char* key) {
     std::array<double, 3> v{};
     read(key, v);
@@ -25,6 +30,22 @@ Config load_config(const std::string& path) {
   std::array<double, 9> r{};
   read("camera_rotation_body", r);
   c.camera.body_from_camera.linear() = Eigen::Map<Eigen::Matrix<double,3,3,Eigen::RowMajor>>(r.data());
+  read_optional("distortion", c.camera.distortion);
+  const bool has_imu_t = bool(root["imu_translation_body"]);
+  const bool has_imu_r = bool(root["imu_rotation_body"]);
+  if (has_imu_t != has_imu_r)
+    throw std::invalid_argument("imu_translation_body and imu_rotation_body must be provided together");
+  if (has_imu_t) {
+    c.body_from_imu.translation() = vec("imu_translation_body");
+    std::array<double, 9> ir{};
+    read("imu_rotation_body", ir);
+    c.body_from_imu.linear() = Eigen::Map<Eigen::Matrix<double,3,3,Eigen::RowMajor>>(ir.data());
+    if (!c.body_from_imu.matrix().allFinite() ||
+        !c.body_from_imu.linear().isUnitary(1e-6) ||
+        std::abs(c.body_from_imu.linear().determinant() - 1.0) >= 1e-6)
+      throw std::invalid_argument("imu_rotation_body and imu_translation_body must form a rigid transform");
+    c.has_body_from_imu = true;
+  }
   read("width", c.camera.width);
   read("height", c.camera.height);
   read("fx", c.camera.fx);
@@ -37,6 +58,8 @@ Config load_config(const std::string& path) {
   read("prior_height_gate", c.prior_height_gate);
   read("prior_yaw_gate", c.prior_yaw_gate);
   read("ambiguity_margin", c.ambiguity_margin);
+  read_optional("track_lateral_gate", c.track_lateral_gate);
+  read_optional("track_yaw_gate", c.track_yaw_gate);
   read("roi_along", c.roi_along);
   read("roi_cross", c.roi_cross);
   read("roi_above", c.roi_above);
