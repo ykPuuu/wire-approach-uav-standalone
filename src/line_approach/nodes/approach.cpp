@@ -4,6 +4,7 @@
 #include "line_approach/ros_convert.hpp"
 #include <line_approach/ApproachStatus.h>
 #include <line_approach/LineSighting.h>
+#include <line_approach/SetTargetGap.h>
 #include <std_msgs/Empty.h>
 #include <std_srvs/Trigger.h>
 #include <map>
@@ -51,7 +52,8 @@ ApproachConfig load(ros::NodeHandle& nh) {
       {"hover_gap_tol", &c.hover_gap_tol}, {"hover_speed_tol", &c.hover_speed_tol},
       {"start_margin", &c.start_margin}, {"final_slack", &c.final_slack},
       {"hover_trim_boost", &c.hover_trim_boost},
-      {"fence_retreat_margin", &c.fence_retreat_margin}};
+      {"fence_retreat_margin", &c.fence_retreat_margin},
+      {"max_target_gap", &c.max_target_gap}, {"gap_rate", &c.gap_rate}};
   // A misspelt safety limit must not fall back to its default unnoticed.
   XmlRpc::XmlRpcValue all;
   if (!nh.getParam("approach", all) || all.getType() != XmlRpc::XmlRpcValue::TypeStruct)
@@ -100,6 +102,7 @@ class Node {
     start_ = nh_.advertiseService("start", &Node::on_start, this);
     finish_ = nh_.advertiseService("finish", &Node::on_finish, this);
     abort_ = nh_.advertiseService("abort", &Node::on_abort, this);
+    gap_srv_ = nh_.advertiseService("set_target_gap", &Node::on_gap, this);
     timer_ = control_time::every_tick(nh_, [this](const control_time::Event& event) { tick(event); });
     ROS_INFO("[approach] ready");
   }
@@ -190,6 +193,21 @@ class Node {
     return reply(res, true, "retreating");
   }
 
+  bool on_gap(SetTargetGap::Request& req, SetTargetGap::Response& res) {
+    const char* why = nullptr;
+    if (valid_target_gap(cfg_, req.gap, &why)) {
+      target_gap_ = req.gap;
+      res.success = true;
+      res.message = "hover gap accepted";
+    } else {
+      res.success = false;
+      res.message = why;
+      ROS_WARN("[approach] hover gap %.3f refused: %s", req.gap, why);
+    }
+    res.target_gap = target_gap_;
+    return true;
+  }
+
   void tick(const control_time::Event&) {
     const auto now = clock();
     ApproachInput in;
@@ -200,6 +218,7 @@ class Node {
     in.vehicle = vehicle_;
     in.start = start_request_;
     in.finish = finish_request_;
+    in.target_gap = target_gap_;
     // Without an RC link the pilot cannot intervene, so leave the wire.
     in.abort = abort_request_ || !pilot_.rc_ok(now);
     // px4ctrl needs a moment to accept the first setpoints. After that it must follow them.
@@ -256,6 +275,7 @@ class Node {
       s.gap = out.gap;
       s.lateral = out.lateral;
       s.yaw_error = out.yaw_error;
+      s.target_gap = out.target_gap;
       status_pub_.publish(s);
     }
     // Hold briefly at the retreat point, then fall silent: planner or px4ctrl hover takes over.
@@ -264,6 +284,7 @@ class Node {
 
   ros::NodeHandle nh_;
   const ApproachConfig cfg_;
+  double target_gap_ = cfg_.target_gap;  // requested hover gap, set by set_target_gap
   bool allow_odom_imu_ = false, odom_is_imu_ = false;
   Approach control_;
   Pilot pilot_;
@@ -281,7 +302,7 @@ class Node {
   unsigned ticks_ = 0;
   ros::Publisher cmd_pub_, status_pub_, reset_pub_;
   ros::Subscriber odom_sub_, sighting_sub_, sent_sub_;
-  ros::ServiceServer start_, finish_, abort_;
+  ros::ServiceServer start_, finish_, abort_, gap_srv_;
   control_time::Timer timer_;
 };
 }  // namespace

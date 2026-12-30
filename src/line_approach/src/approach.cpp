@@ -54,12 +54,22 @@ const char* name(Reason r) {
   return names[int(r)];
 }
 
-Approach::Approach(const ApproachConfig& c) : cfg_(c) {
+bool valid_target_gap(const ApproachConfig& c, double gap, const char** why) {
+  const char* reason = nullptr;
+  if (!std::isfinite(gap)) reason = "gap is not a finite number";
+  else if (gap <= c.min_gap + c.gap_margin + c.max_trim_z + c.hover_gap_tol)
+    reason = "gap is too close to the minimum gap";
+  else if (gap > c.max_target_gap) reason = "gap is above max_target_gap";
+  if (why) *why = reason;
+  return !reason;
+}
+
+Approach::Approach(const ApproachConfig& c) : cfg_(c), gap_goal_(c.target_gap), gap_cmd_(c.target_gap) {
   for (double x : {c.target_gap, c.min_gap, c.max_climb, c.final_climb, c.final_zone, c.max_far,
                    c.max_near, c.max_accel_xy, c.max_accel_z, c.max_yaw_rate, c.max_yaw_accel,
                    c.align_lateral, c.align_yaw, c.align_hold, c.abort_lateral, c.lost_near,
                    c.lost_far, c.max_age, c.search_timeout, c.align_timeout, c.jump_lateral, c.jump_z, c.jump_yaw,
-                   c.hover_gap_tol, c.hover_speed_tol, c.hover_trim_boost})
+                   c.hover_gap_tol, c.hover_speed_tol, c.hover_trim_boost, c.max_target_gap, c.gap_rate})
     if (!std::isfinite(x) || x <= 0) throw std::invalid_argument("invalid approach limit");
   if (!(c.cone_base >= 0) || !(c.cone_slope >= 0) || !(c.start_margin >= 0) ||
       !(c.final_slack >= 0) || !(c.fence_retreat_margin >= 0) || !(c.gap_margin >= 0) || !(c.trim_rate >= 0) || !(c.max_trim_xy >= 0) || !(c.max_trim_z >= 0) ||
@@ -127,6 +137,7 @@ ApproachOutput Approach::update(const ApproachInput& in) {
   last_start_ = in.start;
   const auto report = [&] {
     out.phase = phase_;
+    out.target_gap = gap_cmd_;
     out.reason = reason_;
     out.active = phase_ != Phase::idle;
     out.setpoint = sp_;
@@ -146,6 +157,12 @@ ApproachOutput Approach::update(const ApproachInput& in) {
   const bool vehicle_ok = in.odometry_ok && in.vehicle.p.allFinite() &&
                           in.vehicle.v.allFinite() && in.vehicle.R.isUnitary(1e-3);
   if (!vehicle_ok) return phase_ == Phase::idle ? report() : stop(Reason::odometry);
+
+  // Hover height: accept a valid request, then slide the commanded gap towards it. Nothing here
+  // touches the gap, fence, ceiling or retreat checks, which always use the measured geometry.
+  if (std::isfinite(in.target_gap) && valid_target_gap(cfg_, in.target_gap)) gap_goal_ = in.target_gap;
+  if (phase_ == Phase::idle) gap_cmd_ = gap_goal_;
+  else gap_cmd_ += std::clamp(gap_goal_ - gap_cmd_, -cfg_.gap_rate * dt, cfg_.gap_rate * dt);
 
   const V3& fence = cfg_.fence_normal;
   if (phase_ == Phase::idle) {
@@ -197,12 +214,12 @@ ApproachOutput Approach::update(const ApproachInput& in) {
     else if (std::abs(out.lateral) > cfg_.abort_lateral) retreat(Reason::lateral, now);
     else if (line_->floor - top.z() < cfg_.min_gap + cfg_.gap_margin) retreat(Reason::gap, now);
     else if (phase_ == Phase::hover && in.finish) retreat(Reason::finished, now);
-    else if (phase_ == Phase::ascend && std::abs(out.gap - cfg_.target_gap) < cfg_.hover_gap_tol &&
+    else if (phase_ == Phase::ascend && std::abs(out.gap - gap_cmd_) < cfg_.hover_gap_tol &&
              std::abs(sp_.v.z()) < cfg_.hover_speed_tol) go(Phase::hover, now);
   } else if (phase_ == Phase::search) {
     if (line_ && sightings_ >= 3 && unseen < cfg_.lost_near) {
       // Starting level with or above the hover height means the survey or map is wrong.
-      if (out.gap < cfg_.target_gap + cfg_.start_margin) retreat(Reason::refused, now);
+      if (out.gap < std::max(gap_cmd_, gap_goal_) + cfg_.start_margin) retreat(Reason::refused, now);
       else {
         hold_ = sp_.p;  // station along the wire
         go(Phase::align, now);
@@ -256,7 +273,7 @@ ApproachOutput Approach::update(const ApproachInput& in) {
       travel = cfg_.max_far;
       target.z() = start_z_ + trim_.z();
     } else {
-      target.z() = line_->point.z() - cfg_.target_gap - top_z_offset + trim_.z();
+      target.z() = line_->point.z() - gap_cmd_ - top_z_offset + trim_.z();
       // Slow to final_climb before the last metre begins, with room for estimate error and lag.
       const double left = target.z() - sp_.p.z() - cfg_.final_zone - cfg_.final_slack;
       climb = left > 0 ? std::min(cfg_.max_climb, std::sqrt(cfg_.final_climb * cfg_.final_climb +
@@ -264,7 +281,7 @@ ApproachOutput Approach::update(const ApproachInput& in) {
                        : cfg_.final_climb;
       // Approach cone: stop climbing, not abort, while the offset exceeds what the height allows.
       const double cone = std::min(cfg_.abort_lateral,
-                                   cfg_.cone_base + cfg_.cone_slope * std::max(0.0, out.gap - cfg_.target_gap));
+                                   cfg_.cone_base + cfg_.cone_slope * std::max(0.0, out.gap - gap_cmd_));
       if (phase_ == Phase::ascend && (std::abs(out.lateral) > cone || blocked_))
         target.z() = std::min(target.z(), sp_.p.z());
     }

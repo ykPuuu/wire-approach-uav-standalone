@@ -1,5 +1,6 @@
 #include "line_approach/approach.hpp"
 #include <Eigen/Geometry>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -74,6 +75,37 @@ int main() {
       retreated |= b.out.phase == Phase::retreat;
     }
     check(safe && retreated, "sinking wire");
+  }
+  {
+    // Hover height changes at run time: limits, slew rate, no retreat while hovering.
+    const auto c = config();
+    const char* why = nullptr;
+    check(!valid_target_gap(c, std::nan(""), &why) && why, "NaN hover gap refused");
+    check(!valid_target_gap(c, 0.9) && !valid_target_gap(c, c.max_target_gap + 0.1) &&
+          !valid_target_gap(c, -1.0), "hover gap outside the limits refused");
+    check(valid_target_gap(c, 1.3) && valid_target_gap(c, c.max_target_gap), "valid hover gap accepted");
+    Bench b;
+    b.until(Phase::hover);
+    b.in.target_gap = 0.5;  // too close: ignored
+    for (int i = 0; i < 100; ++i) b.step();
+    check(std::abs(b.out.target_gap - c.target_gap) < 1e-9, "invalid hover gap request ignored");
+    for (double goal : {1.3, 0.97}) {
+      b.in.target_gap = goal;
+      bool stayed = true, slow = true;
+      double previous = b.out.target_gap, min_gap = 1e9;
+      for (int i = 0; i < 4000; ++i) {
+        b.step();
+        stayed &= b.out.phase == Phase::hover;
+        slow &= std::abs(b.out.target_gap - previous) <= c.gap_rate * 0.01 + 1e-9;
+        previous = b.out.target_gap;
+        min_gap = std::min(min_gap, b.wire.z() - b.out.setpoint.p.z() - c.robot_top_body.z());
+      }
+      check(stayed, "changing the hover height does not retreat");
+      check(slow, "commanded hover gap moves no faster than gap_rate");
+      check(min_gap >= c.min_gap + c.gap_margin, "hover height change keeps the minimum gap");
+      check(std::abs(b.wire.z() - b.out.setpoint.p.z() - c.robot_top_body.z() - goal) < 0.05,
+            "hover settles at the requested gap");
+    }
   }
   {
     // The calibrated top point is transformed by the measured attitude.  A

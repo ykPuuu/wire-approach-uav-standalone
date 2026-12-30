@@ -6,3 +6,4 @@ bool limited               # the final gap or fence limiter altered this setpoin
 float64 gap
 float64 lateral
 float64 yaw_error
+float64 target_gap          # commanded hover gap, moves slowly to the requested one
