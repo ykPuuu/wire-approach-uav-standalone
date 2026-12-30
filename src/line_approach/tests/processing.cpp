@@ -85,6 +85,51 @@ void conversion() {
   unpack_cloud(p, f, false);
   check(f.points_world.empty(), "empty input must not reuse old points");
 
+  // Regression G: non-identity body_from_imu extrinsic in body_pose and unpack_cloud.
+  {
+    Pose body_from_imu = Pose::Identity();
+    body_from_imu.linear() = Eigen::AngleAxisd(pi / 2, Vec::UnitZ()).toRotationMatrix();
+    body_from_imu.translation() = Vec(0.15, -0.05, 0.08);
+    auto imu_cloud = buffer(2, 1);
+    imu_cloud.header.frame_id = "imu";
+    Frame ef;
+    ef.world_from_body = Pose::Identity();
+    ef.world_from_body.translation() = Vec(1.0, 2.0, 3.0);
+    // Single valid point in buffer(2,1) is (c=1, r=0, z=3.5) -> Vec(1, 0, 3.5).
+    unpack_cloud(imu_cloud, ef, true, body_from_imu);
+    const Vec expected_ekf = ef.world_from_body * (body_from_imu * Vec(1, 0, 3.5));
+    check(ef.points_world.size() == 1 && (ef.points_world[0] - expected_ekf).norm() < 1e-6,
+          "body_from_imu applied to imu cloud with body odometry");
+    nav_msgs::Odometry imu_odom;
+    imu_odom.header.frame_id = "world";
+    imu_odom.child_frame_id = "imu";
+    imu_odom.pose.pose.position.x = 2.0;
+    imu_odom.pose.pose.position.y = -1.0;
+    imu_odom.pose.pose.position.z = 4.0;
+    imu_odom.pose.pose.orientation.w = 1.0;
+    ef.world_from_body = body_pose(imu_odom, true, body_from_imu);
+    unpack_cloud(imu_cloud, ef, true, body_from_imu);
+    // world_from_body * body_from_imu == world_from_imu, so p_world == T_wi * p_imu.
+    const Vec expected_imu_odom(3.0, -1.0, 7.5);
+    check(ef.points_world.size() == 1 && (ef.points_world[0] - expected_imu_odom).norm() < 1e-6,
+          "body_from_imu round-trips consistently for imu-framed odometry");
+    // Same round-trip when /ekf/ekf_odom has empty child_frame_id with empty_child_is_imu = true.
+    imu_odom.child_frame_id.clear();
+    ef.world_from_body = body_pose(imu_odom, true, body_from_imu, true);
+    unpack_cloud(imu_cloud, ef, true, body_from_imu);
+    check(ef.points_world.size() == 1 && (ef.points_world[0] - expected_imu_odom).norm() < 1e-6,
+          "body_from_imu round-trips consistently when empty child_frame_id represents IMU");
+    rejects([&] { body_pose(imu_odom, false, body_from_imu, true); });
+    imu_odom.child_frame_id = "base_link";
+    rejects([&] { body_pose(imu_odom, true, body_from_imu, true); });
+    imu_odom.child_frame_id = "body";
+    rejects([&] { body_pose(imu_odom, true, body_from_imu, true); });
+    rejects([&] { unpack_cloud(imu_cloud, ef, false, body_from_imu); });
+    Pose bad = body_from_imu;
+    bad.linear()(0, 0) = -1;
+    rejects([&] { unpack_cloud(imu_cloud, ef, true, bad); });
+  }
+
   Image im;
   Camera cam;
   cam.width = im.width = 64;

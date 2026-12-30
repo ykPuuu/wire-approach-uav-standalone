@@ -12,6 +12,7 @@ struct BagOptions {
   std::string odom_topic = "/ekf/ekf_odom";
   std::string image_topic = "/camera/color/image_raw";
   bool imu_is_body = false;  // Caller has verified identity rotation AND translation.
+  bool odom_is_imu = false;  // odom_topic carries the IMU pose (child_frame_id "imu" or empty).
 };
 
 // Offline only. Topic header times must share a clock and advance in bag order.

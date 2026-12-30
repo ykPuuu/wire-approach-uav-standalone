@@ -16,6 +16,12 @@ using Odom = nav_msgs::Odometry;
 using Points = sensor_msgs::PointCloud2;
 using Field = sensor_msgs::PointField;
 
+bool rigid_extrinsic(const Pose& t) {
+  return t.matrix().allFinite() && t.linear().isUnitary(1e-6) &&
+         std::abs(t.linear().determinant() - 1.0) < 1e-6 &&
+         t.matrix().row(3).isApprox(Eigen::RowVector4d(0, 0, 0, 1));
+}
+
 template <class T>
 T scalar(const uint8_t* src, bool swap) {
   T value;
@@ -26,11 +32,16 @@ T scalar(const uint8_t* src, bool swap) {
 }
 }  // namespace
 
-Pose body_pose(const Odom& odom, bool imu_is_body) {
+Pose body_pose(const Odom& odom, bool imu_is_body, const Pose& body_from_imu,
+               bool empty_child_is_imu) {
   const auto& child = odom.child_frame_id;
+  if (empty_child_is_imu && (child == "body" || child == "base_link"))
+    throw std::runtime_error("odom_is_imu:=true conflicts with body/base_link odometry child_frame_id");
+  const bool odom_in_imu = child == "imu" || (child.empty() && empty_child_is_imu);
   if (odom.header.frame_id != "world" ||
       !(child.empty() || child == "body" || child == "base_link" ||
-        (imu_is_body && child == "imu")))
+        (imu_is_body && child == "imu")) ||
+      (odom_in_imu && !imu_is_body))
     throw std::runtime_error("Expected world odometry with body-aligned child frame");
   const auto& p = odom.pose.pose.position;
   const auto& q = odom.pose.pose.orientation;
@@ -41,13 +52,20 @@ Pose body_pose(const Odom& odom, bool imu_is_body) {
       std::abs(rot.norm() - 1.0) > 0.01)
     throw std::runtime_error("Invalid odometry pose");
   pose.linear() = rot.normalized().toRotationMatrix();
+  if (odom_in_imu) {
+    if (!rigid_extrinsic(body_from_imu)) throw std::runtime_error("Invalid body_from_imu extrinsic");
+    pose = pose * body_from_imu.inverse();
+  }
   return pose;
 }
 
-void unpack_cloud(const Points& cloud, Frame& frame, bool imu_is_body) {
+void unpack_cloud(const Points& cloud, Frame& frame, bool imu_is_body, const Pose& body_from_imu) {
   const bool local = cloud.header.frame_id == "imu" && imu_is_body;
   if (!local && cloud.header.frame_id != "world")
     throw std::runtime_error("Expected world cloud or explicitly body-aligned imu cloud");
+  if (local && !rigid_extrinsic(body_from_imu))
+    throw std::runtime_error("Invalid body_from_imu extrinsic");
+  const Pose world_from_imu = local ? (frame.world_from_body * body_from_imu) : Pose::Identity();
   const uint64_t count = uint64_t(cloud.width) * cloud.height;
   if (count > 1000000 || uint64_t(cloud.width) * cloud.point_step > cloud.row_step ||
       uint64_t(cloud.row_step) * cloud.height != cloud.data.size())
@@ -83,7 +101,7 @@ void unpack_cloud(const Points& cloud, Frame& frame, bool imu_is_body) {
         std::memcpy(raw, start + col * cloud.point_step, sizeof(raw));
         Vec p(raw[0], raw[1], raw[2]);
         if (!p.allFinite()) continue;
-        if (local) p = frame.world_from_body * p;
+        if (local) p = world_from_imu * p;
         frame.points_world.push_back(p);
       }
     }
@@ -99,7 +117,7 @@ void unpack_cloud(const Points& cloud, Frame& frame, bool imu_is_body) {
                                                  : scalar<double>(src, swap);
       }
       if (!p.allFinite()) continue;
-      if (local) p = frame.world_from_body * p;
+      if (local) p = world_from_imu * p;
       frame.points_world.push_back(p);
     }
   }

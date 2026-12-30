@@ -66,6 +66,13 @@ void read_bag(const std::string& path, const Config& cfg, const BagOptions& opti
               const std::function<void(const Frame&)>& emit) {
   if (!std::isfinite(cfg.max_skew) || cfg.max_skew < 0)
     throw std::invalid_argument("Invalid maximum sensor time skew");
+  if (options.imu_is_body && cfg.has_body_from_imu &&
+      !cfg.body_from_imu.isApprox(Pose::Identity(), 1e-6))
+    throw std::invalid_argument("--imu-is-body conflicts with non-identity imu_*_body in config");
+  const bool allow_cloud_imu = options.imu_is_body || cfg.has_body_from_imu;
+  const bool allow_odom_imu = options.imu_is_body || options.odom_is_imu;
+  if (options.odom_is_imu && !allow_cloud_imu)
+    throw std::invalid_argument("--odom-is-imu requires --imu-is-body or imu_*_body in config");
   rosbag::Bag bag(path, rosbag::bagmode::Read);
   rosbag::View clouds(bag, rosbag::TopicQuery(options.cloud_topic));
   Samples<Odom> odometry(bag, options.odom_topic);
@@ -86,8 +93,8 @@ void read_bag(const std::string& path, const Config& cfg, const BagOptions& opti
     }
     Frame frame;
     frame.stamp = t.toSec();
-    frame.world_from_body = body_pose(*odom, options.imu_is_body);
-    unpack_cloud(*cloud, frame, options.imu_is_body);
+    frame.world_from_body = body_pose(*odom, allow_odom_imu, cfg.body_from_imu, options.odom_is_imu);
+    unpack_cloud(*cloud, frame, allow_cloud_imu, cfg.body_from_imu);
     if (cfg.enable_vision) {
       if (const auto image = images.nearest(t, cfg.max_skew)) {
         frame.bgr = bgr_image(*image, cfg.camera);

@@ -1,11 +1,14 @@
 <launch>
-  <!-- Colour stream only: depth, infrared, IMU, point cloud, alignment and filters stay off. -->
+  <!-- Colour stream only: depth, infrared, IMU, point cloud, alignment and filters stay off.
+       30 Hz (33 ms period) fits inside line_detector's 60 ms pairing wait. Supply camera_info D
+       in the detector YAML 'distortion' field so vision undistorts detected pixels directly. -->
+  <arg name="color_fps" default="30"/>
   <include file="$(find realsense2_camera)/launch/rs_camera.launch">
     <arg name="camera" value="camera"/>
     <arg name="enable_color" value="true"/>
     <arg name="color_width" value="640"/>
     <arg name="color_height" value="480"/>
-    <arg name="color_fps" value="15"/>
+    <arg name="color_fps" value="$(arg color_fps)"/>
     <arg name="enable_depth" value="false"/>
     <arg name="enable_infra" value="false"/>
     <arg name="enable_confidence" value="false"/>

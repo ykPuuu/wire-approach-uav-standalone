@@ -26,6 +26,15 @@ int main() {
   check(s.accept(t.ros + Stream::lead, t, limit) && s.sample() == t.control &&
         !s.fresh({t.ros, t.control + limit}, limit), "future skew cannot buy time");
 
+  // Regression H: configurable clock lead survives reset() while still preventing future skew from buying time.
+  Stream wide(50 * ms);
+  check(wide.accept(t.ros + 40 * ms, t, limit) && wide.sample() == t.control &&
+        !wide.fresh({t.ros, t.control + limit}, limit), "configurable lead accepts MAVROS/sensor skew");
+  check(!wide.accept(t.ros + 50 * ms + 1, t, limit), "configurable lead enforces upper bound");
+  wide.reset();
+  check(wide.max_lead() == 50 * ms && wide.accept(t.ros + 40 * ms, t, limit),
+        "reset preserves configured clock lead");
+
   Pending<int> q;
   q.push(10, 1, 1); q.push(11, 2, 2); q.push(11, 3, 3); q.push(9, 4, 4);
   check(q.front()->arrival == 1 && q.front()->value == 1, "independent deadlines");

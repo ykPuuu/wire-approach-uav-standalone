@@ -4,8 +4,17 @@
   <arg name="config" doc="surveyed detector YAML, see config/fixture.yaml"/>
   <arg name="approach_config" doc="approach YAML with the surveyed fence, see config/approach.yaml"/>
   <arg name="enable_vision" default="true"/>
-  <!-- Set true only after checking that the IMU and body frames coincide. -->
+  <!-- Set true when IMU and body frames coincide, or supply imu_translation_body + imu_rotation_body in config. -->
   <arg name="imu_is_body" default="false"/>
+  <!-- Set true when ~odom has empty child_frame_id (e.g. /ekf/ekf_odom) or child=="imu" representing the IMU frame. -->
+  <arg name="odom_is_imu" default="false"/>
+  <arg name="max_clock_lead" default="0.05"/>
+  <!-- 0-based RC channel indices (4/5 = RC channels 5/6, matching px4ctrl). -->
+  <arg name="rc_mode_channel" default="4"/>
+  <arg name="rc_cmd_channel" default="5"/>
+  <arg name="rc_threshold" default="1750"/>
+  <arg name="rc_invert_mode" default="false"/>
+  <arg name="rc_invert_cmd" default="false"/>
   <arg name="odom" default="/ekf/ekf_odom"/>
   <arg name="cloud" default="/laserMapping/cloud_registered_body"/>
   <arg name="mission_test" default="false"/>
@@ -16,6 +25,8 @@
     <param name="config" value="$(arg config)"/>
     <param name="enable_vision" value="$(arg enable_vision)"/>
     <param name="imu_is_body" value="$(arg imu_is_body)"/>
+    <param name="odom_is_imu" value="$(arg odom_is_imu)"/>
+    <param name="max_clock_lead" value="$(arg max_clock_lead)"/>
     <remap from="~odom" to="$(arg odom)"/>
     <remap from="~cloud" to="$(arg cloud)"/>
     <remap from="~image" to="$(arg image)"/>
@@ -23,6 +34,14 @@
 
   <node pkg="line_approach" type="$(arg prefix)approach" name="approach" output="screen">
     <param name="config" value="$(arg config)"/>
+    <param name="imu_is_body" value="$(arg imu_is_body)"/>
+    <param name="odom_is_imu" value="$(arg odom_is_imu)"/>
+    <param name="max_clock_lead" value="$(arg max_clock_lead)"/>
+    <param name="rc_mode_channel" value="$(arg rc_mode_channel)"/>
+    <param name="rc_cmd_channel" value="$(arg rc_cmd_channel)"/>
+    <param name="rc_threshold" value="$(arg rc_threshold)"/>
+    <param name="rc_invert_mode" value="$(arg rc_invert_mode)"/>
+    <param name="rc_invert_cmd" value="$(arg rc_invert_cmd)"/>
     <rosparam command="load" file="$(arg approach_config)" ns="approach"/>
     <remap from="~odom" to="$(arg odom)"/>
     <remap from="~sighting" to="/line_detector/sighting"/>
@@ -31,6 +50,14 @@
   </node>
 
   <node pkg="line_approach" type="$(arg prefix)command_mux" name="command_mux" output="screen">
+    <param name="imu_is_body" value="$(arg imu_is_body)"/>
+    <param name="odom_is_imu" value="$(arg odom_is_imu)"/>
+    <param name="max_clock_lead" value="$(arg max_clock_lead)"/>
+    <param name="rc_mode_channel" value="$(arg rc_mode_channel)"/>
+    <param name="rc_cmd_channel" value="$(arg rc_cmd_channel)"/>
+    <param name="rc_threshold" value="$(arg rc_threshold)"/>
+    <param name="rc_invert_mode" value="$(arg rc_invert_mode)"/>
+    <param name="rc_invert_cmd" value="$(arg rc_invert_cmd)"/>
     <remap from="~odom" to="$(arg odom)"/>
     <remap from="~planner" to="/setpoints_cmd"/>
     <remap from="~approach" to="/approach/cmd"/>
