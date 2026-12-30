@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 2.8.3)
 project(traj_opt)
 
+option(DIFF_NATIVE_OPT "Tune release code for the target ARM board" OFF)
+if(DIFF_NATIVE_OPT AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+  add_compile_options(-mcpu=native -mtune=native)
+  message(STATUS "traj_opt native ARM tuning enabled")
+endif()
+
 set(CMAKE_BUILD_TYPE "Release")
 ADD_COMPILE_OPTIONS(-std=c++11 )
 ADD_COMPILE_OPTIONS(-std=c++14 )

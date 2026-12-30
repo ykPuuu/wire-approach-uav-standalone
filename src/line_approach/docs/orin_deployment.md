@@ -34,7 +34,7 @@ JOBS=2 bash src/line_approach/tools/orin_build.sh
 6. 记录 `tegrastats --interval 1000`、节点日志、点云频率、识别延迟 P95、最长间隔、丢帧和 RSS。
 7. 纯雷达稳定后，再开启 D435 彩色图像并重复同一组记录。
 
-示例启动方式如下。配置中的测绘点、围栏、相机内参和机体外参必须替换为实测值。
+示例启动方式如下。配置中的测绘点、围栏、相机内外参（含 `distortion`）和机体外参必须替换为实测值。若 IMU 与机体系重合则传 `imu_is_body:=true`；若存在安装偏移，则在 `surveyed.yaml` 中填写 `imu_translation_body` 和 `imu_rotation_body`（若 `/ekf/ekf_odom` 本身在 IMU 帧下，另加 `odom_is_imu:=true`；此时姿态仍须经 PX4 `SENS_BOARD_ROT` 与机体对齐）。
 
 ```bash
 roslaunch line_approach px4ctrl_lio.launch
@@ -42,8 +42,11 @@ roslaunch line_approach approach.launch \
   config:=/path/to/surveyed.yaml \
   approach_config:=/path/to/approach.yaml \
   enable_vision:=false \
-  imu_is_body:=false
+  imu_is_body:=true \
+  max_clock_lead:=0.05
 ```
+
+遥控开关通道和阈值可在 `approach.launch` 中通过 `rc_mode_channel`、`rc_cmd_channel`（0 起始索引，默认 `4`/`5` 对应遥控第 5/6 通道）、`rc_threshold`、`rc_invert_mode`、`rc_invert_cmd` 覆盖；反向开关按对称阈值 `3000 - rc_threshold` 判定，且自动拒收 `[800, 2200]` 以外的失联/无效 PWM 值。
 
 ## 记录门槛
 

@@ -2,7 +2,12 @@
 # Read-only Jetson Orin Nano deployment checks. Run this on the board.
 set -euo pipefail
 
-repo=$(cd "$(dirname "$0")/../.." && pwd)
+repo=$(cd "$(dirname "$0")/../../.." && pwd)
+if [[ -r /opt/ros/noetic/setup.bash ]]; then
+  set +u
+  source /opt/ros/noetic/setup.bash
+  set -u
+fi
 failures=0
 check() {
   local label=$1

@@ -1536,36 +1536,87 @@ namespace diff_planner
     // Rebound directions are only generated after a collision. A currently
     // free spline can still cut the corner of a partially observed post.
     // Penalize proximity to the nearest inflated cell in this horizontal
-    // slice before the next scan fills in the missing edge. Inside a cell
-    // leave the escape direction to A*, and ignore virtual walls here.
+    // slice before the next scan fills in the missing edge, and keep the
+    // barrier C1-continuous if a line-search step briefly enters an inflated
+    // cell (pushing back toward the nearest free neighbor instead of dropping
+    // cost to zero). Virtual walls (-1) are ignored here.
     const double cell = grid_map_->getResolution();
     const double margin = min(obs_clearance_, 2 * cell);
-    if (margin > 0 && cps_.direction[i_dp].empty() && !grid_map_->getInflateOccupancy(p))
+    const int center_occ = grid_map_->getInflateOccupancy(p);
+    if (margin > 0 && cps_.direction[i_dp].empty() && center_occ >= 0)
     {
       const Eigen::Vector2d origin = (p.head<2>() / cell).array().floor() * cell;
       const int radius = static_cast<int>(ceil(margin / cell));
-      double best_sq = margin * margin;
-      Eigen::Vector2d away = Eigen::Vector2d::Zero();
-      for (int x = -radius; x <= radius; ++x)
-        for (int y = -radius; y <= radius; ++y)
-        {
-          const Eigen::Vector2d low = origin + cell * Eigen::Vector2d(x, y);
-          const Eigen::Vector2d delta = p.head<2>() - p.head<2>().cwiseMax(low).cwiseMin((low.array() + cell).matrix());
-          const double sq = delta.squaredNorm();
-          if (sq >= best_sq)
-            continue;
-          const Eigen::Vector3d probe(low.x() + 0.5 * cell, low.y() + 0.5 * cell, p.z());
-          if (grid_map_->getInflateOccupancy(probe) > 0)
-          {
-            away = delta;
-            best_sq = sq;
-          }
-        }
-      if (best_sq > 1e-12 && best_sq < margin * margin)
+      if (center_occ == 0)
       {
-        const double distance = sqrt(best_sq), error = margin - distance;
-        costp = wei_obs_ * error * error * error;
-        gradp.head<2>() = -3 * wei_obs_ * error * error * away / distance;
+        double best_sq = margin * margin;
+        Eigen::Vector2d away = Eigen::Vector2d::Zero();
+        Eigen::Vector2d best_probe = Eigen::Vector2d::Zero();
+        for (int x = -radius; x <= radius; ++x)
+          for (int y = -radius; y <= radius; ++y)
+          {
+            const Eigen::Vector2d low = origin + cell * Eigen::Vector2d(x, y);
+            const Eigen::Vector2d delta = p.head<2>() - p.head<2>().cwiseMax(low).cwiseMin((low.array() + cell).matrix());
+            const double sq = delta.squaredNorm();
+            if (sq >= best_sq)
+              continue;
+            const Eigen::Vector3d probe(low.x() + 0.5 * cell, low.y() + 0.5 * cell, p.z());
+            if (grid_map_->getInflateOccupancy(probe) > 0)
+            {
+              away = delta;
+              best_probe = probe.head<2>();
+              best_sq = sq;
+            }
+          }
+        if (best_sq < margin * margin)
+        {
+          const double distance = sqrt(best_sq), error = margin - distance;
+          Eigen::Vector2d dir = distance > 1e-6 ? Eigen::Vector2d(away / distance)
+                                                : Eigen::Vector2d(p.head<2>() - best_probe);
+          if (distance <= 1e-6 && dir.squaredNorm() > 1e-12)
+            dir.normalize();
+          costp = wei_obs_ * error * error * error;
+          gradp.head<2>() = -3 * wei_obs_ * error * error * dir;
+          ret = true;
+        }
+      }
+      else
+      {
+        double best_sq = margin * margin;
+        Eigen::Vector2d to_free = Eigen::Vector2d::Zero();
+        Eigen::Vector2d best_probe = Eigen::Vector2d::Zero();
+        for (int x = -radius; x <= radius; ++x)
+          for (int y = -radius; y <= radius; ++y)
+          {
+            const Eigen::Vector2d low = origin + cell * Eigen::Vector2d(x, y);
+            const Eigen::Vector2d closest = p.head<2>().cwiseMax(low).cwiseMin((low.array() + cell).matrix());
+            const Eigen::Vector2d delta = closest - p.head<2>();
+            const double sq = delta.squaredNorm();
+            if (sq >= best_sq)
+              continue;
+            const Eigen::Vector3d probe(low.x() + 0.5 * cell, low.y() + 0.5 * cell, p.z());
+            if (grid_map_->getInflateOccupancy(probe) == 0)
+            {
+              to_free = delta;
+              best_probe = probe.head<2>();
+              best_sq = sq;
+            }
+          }
+        if (best_sq < margin * margin)
+        {
+          const double depth = sqrt(best_sq), error = margin + depth;
+          Eigen::Vector2d dir = depth > 1e-6 ? Eigen::Vector2d(to_free / depth)
+                                             : Eigen::Vector2d(best_probe - p.head<2>());
+          if (depth <= 1e-6 && dir.squaredNorm() > 1e-12)
+            dir.normalize();
+          costp = wei_obs_ * error * error * error;
+          gradp.head<2>() = -3 * wei_obs_ * error * error * dir;
+        }
+        else
+        {
+          const double error = 2.0 * margin;
+          costp = wei_obs_ * error * error * error;
+        }
         ret = true;
       }
     }
