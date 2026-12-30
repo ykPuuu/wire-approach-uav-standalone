@@ -381,6 +381,28 @@ void run() {
           "camera distortion coefficients undistort wire observations");
   }
 
+  // Target selection: candidates are listed, and a chosen wire becomes the prior.
+  {
+    c = Config();
+    c.enable_vision = false;
+    p = Perception(c);
+    f = sample();
+    f.points_world.clear();
+    f.stamp = 0;
+    line(f, -1.2, 4);
+    line(f, 1.2, 4);
+    next(); next();
+    check(next().status == Status::no_target && p.candidates().size() == 2,
+          "two wires outside the prior gate are listed as candidates");
+    const Wire chosen = p.candidates()[0].foot_world.y() > 0 ? p.candidates()[0] : p.candidates()[1];
+    check(p.set_target(chosen.foot_world, chosen.yaw) && !p.set_target(Vec(nan_value, 0, 4), 0),
+          "set_target accepts a finite wire and refuses NaN");
+    next(); next();
+    const auto sel = next();
+    check(sel.status == Status::confirmed && std::abs(sel.lateral - 1.2) < 0.01,
+          "the selected wire is confirmed after the usual frames");
+  }
+
   // A bright line on a dark background is found only when vision_bright_lines is set.
   {
     Config bc;

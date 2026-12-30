@@ -1,0 +1,10 @@
+# Choose the target wire from /line_detector/candidates. Only while the approach is idle.
+# foot and yaw are copied from a candidate. clear=true goes back to the surveyed prior in the config.
+geometry_msgs/Point foot
+float64 yaw
+bool clear
+---
+bool success
+string message
+geometry_msgs/Point foot    # wire now selected
+float64 yaw

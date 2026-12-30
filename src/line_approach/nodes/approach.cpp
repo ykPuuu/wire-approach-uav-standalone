@@ -3,10 +3,14 @@
 #include "setpoint_msg.hpp"
 #include "line_approach/ros_convert.hpp"
 #include <line_approach/ApproachStatus.h>
+#include <line_approach/LineCandidates.h>
 #include <line_approach/LineSighting.h>
+#include <line_approach/LineTarget.h>
+#include <line_approach/SelectLine.h>
 #include <line_approach/SetTargetGap.h>
 #include <std_msgs/Empty.h>
 #include <std_srvs/Trigger.h>
+#include <cmath>
 #include <map>
 
 using namespace line_approach;
@@ -97,6 +101,14 @@ class Node {
     cmd_pub_ = nh_.advertise<PositionCommand>("cmd", 1);
     status_pub_ = nh_.advertise<ApproachStatus>("status", 10);
     reset_pub_ = nh_.advertise<std_msgs::Empty>("reset_detector", 1);
+    // Latched, so a restarted detector learns the current choice.
+    target_pub_ = nh_.advertise<LineTarget>("target", 1, true);
+    candidates_sub_ = nh_.subscribe("candidates", 1, &Node::candidates, this);
+    const Config det = load_config(nh_.param<std::string>("config", ""));
+    default_target_.foot.x = det.prior_world.x();
+    default_target_.foot.y = det.prior_world.y();
+    default_target_.foot.z = det.prior_world.z();
+    default_target_.yaw = det.prior_yaw;
     const auto hints = ros::TransportHints().tcpNoDelay();
     odom_sub_ = nh_.subscribe("odom", 2, &Node::odom, this, hints);
     sighting_sub_ = nh_.subscribe("sighting", 5, &Node::sighting, this, hints);
@@ -105,6 +117,7 @@ class Node {
     finish_ = nh_.advertiseService("finish", &Node::on_finish, this);
     abort_ = nh_.advertiseService("abort", &Node::on_abort, this);
     gap_srv_ = nh_.advertiseService("set_target_gap", &Node::on_gap, this);
+    select_srv_ = nh_.advertiseService("select_line", &Node::on_select, this);
     timer_ = control_time::every_tick(nh_, [this](const control_time::Event& event) { tick(event); });
     ROS_INFO("[approach] ready");
   }
@@ -193,6 +206,60 @@ class Node {
     if (phase_ == Phase::idle) return reply(res, false, "not running");
     abort_request_ = true;
     return reply(res, true, "retreating");
+  }
+
+  void candidates(const LineCandidates& m) {
+    candidates_ = m;
+    candidates_time_ = clock().control;
+  }
+
+  // Choose the target wire among the detector candidates. Only while nothing is running. The
+  // detector then uses it as the surveyed prior, so ambiguity and confirmation checks still apply.
+  bool on_select(SelectLine::Request& req, SelectLine::Response& res) {
+    const auto now = clock();
+    const auto refuse = [&](const char* text) {
+      res.success = false;
+      res.message = text;
+      ROS_WARN("[approach] line selection refused: %s", text);
+      return true;
+    };
+    if (start_request_ || phase_ != Phase::idle) return refuse("the approach has started");
+    if (req.clear) {
+      target_pub_.publish(default_target_);
+      res.success = true;
+      res.message = "back to the surveyed prior";
+      res.foot = default_target_.foot;
+      res.yaw = default_target_.yaw;
+      return true;
+    }
+    if (!std::isfinite(req.foot.x + req.foot.y + req.foot.z + req.yaw))
+      return refuse("target is not finite");
+    if (candidates_time_ == 0 || now.control - candidates_time_ > 1000 * ms)
+      return refuse("no fresh candidate list from the detector");
+    // The request must repeat a published candidate. Two candidates this close are ambiguous.
+    const LineCandidate* match = nullptr;
+    int matches = 0;
+    const double sy = std::sin(req.yaw), cy = std::cos(req.yaw);
+    for (const auto& c : candidates_.candidates) {
+      const double dx = c.foot.x - req.foot.x, dy = c.foot.y - req.foot.y;
+      const double across = -sy * dx + cy * dy;
+      if (std::abs(across) <= 0.15 && std::abs(c.foot.z - req.foot.z) <= 0.15 &&
+          std::abs(std::remainder(c.yaw - req.yaw, M_PI)) <= 0.1) {
+        match = &c;
+        ++matches;
+      }
+    }
+    if (matches == 0) return refuse("not one of the current candidates");
+    if (matches > 1) return refuse("more than one candidate matches");
+    LineTarget t;
+    t.foot = match->foot;
+    t.yaw = match->yaw;
+    target_pub_.publish(t);
+    res.success = true;
+    res.message = "target line selected";
+    res.foot = t.foot;
+    res.yaw = t.yaw;
+    return true;
   }
 
   bool on_gap(SetTargetGap::Request& req, SetTargetGap::Response& res) {
@@ -302,9 +369,12 @@ class Node {
   double started_ = 0, entered_ = 0;
   bool start_request_ = false, finish_request_ = false, abort_request_ = false, clock_aborted_ = false;
   unsigned ticks_ = 0;
-  ros::Publisher cmd_pub_, status_pub_, reset_pub_;
-  ros::Subscriber odom_sub_, sighting_sub_, sent_sub_;
-  ros::ServiceServer start_, finish_, abort_, gap_srv_;
+  LineCandidates candidates_;
+  Ns candidates_time_ = 0;
+  LineTarget default_target_;
+  ros::Publisher cmd_pub_, status_pub_, reset_pub_, target_pub_;
+  ros::Subscriber odom_sub_, sighting_sub_, sent_sub_, candidates_sub_;
+  ros::ServiceServer start_, finish_, abort_, gap_srv_, select_srv_;
   control_time::Timer timer_;
 };
 }  // namespace

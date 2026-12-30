@@ -2,7 +2,9 @@
 #include "control_time.hpp"
 #include "line_approach/perception.hpp"
 #include "line_approach/ros_convert.hpp"
+#include <line_approach/LineCandidates.h>
 #include <line_approach/LineSighting.h>
+#include <line_approach/LineTarget.h>
 #include <ros/ros.h>
 #include <std_msgs/Empty.h>
 #include <cmath>
@@ -28,6 +30,8 @@ class Detector {
       throw std::invalid_argument("max_clock_lead must be in [0, 0.2] s");
     lead_ = std::llround(lead_s * 1e9);
     pub_ = nh_.advertise<LineSighting>("sighting", 5);
+    candidates_pub_ = nh_.advertise<LineCandidates>("candidates", 2);
+    target_sub_ = nh_.subscribe("target", 1, &Detector::target, this);
     const auto hints = ros::TransportHints().tcpNoDelay();
     odom_sub_ = nh_.subscribe<nav_msgs::Odometry>("odom", 400,
         [this](const nav_msgs::OdometryConstPtr& m) { odom(m); }, {}, hints);
@@ -47,6 +51,18 @@ class Detector {
     Config c = load_config(path);
     nh.param("enable_vision", c.enable_vision, c.enable_vision);
     return c;
+  }
+
+  // The approach node only sends this while it is idle. A change drops any confirmation.
+  void target(const LineTargetConstPtr& m) {
+    if (!perception_.set_target(Vec(m->foot.x, m->foot.y, m->foot.z), m->yaw)) {
+      ROS_ERROR("[line_detector] ignoring a non-finite target");
+      return;
+    }
+    last_gap_ = nan_value;
+    last_gap_time_ = 0;
+    ROS_INFO("[line_detector] target wire set to (%.2f, %.2f, %.2f) yaw %.3f",
+             m->foot.x, m->foot.y, m->foot.z, m->yaw);
   }
 
   void reset() {
@@ -124,6 +140,8 @@ class Detector {
     out.header.frame_id = "world";
     out.status = "no_odometry";
     out.corridor_clear = false;
+    LineCandidates candidates;
+    candidates.header = out.header;
     Frame frame;
     frame.points_world.swap(points_);
     try {
@@ -136,6 +154,16 @@ class Detector {
           frame.image_stamp = image->header.stamp.toSec();
         }
         const auto r = perception_.update(frame);
+        const Vec top = frame.world_from_body * cfg_.robot_top_body;
+        for (const auto& w : perception_.candidates()) {
+          LineCandidate c;
+          c.foot.x = w.foot_world.x(); c.foot.y = w.foot_world.y(); c.foot.z = w.foot_world.z();
+          c.yaw = w.yaw;
+          c.gap = w.foot_world.z() - top.z();
+          c.lateral = (w.foot_world - top).dot(Vec(-std::sin(w.yaw), std::cos(w.yaw), 0));
+          c.inliers = w.inliers;
+          candidates.candidates.push_back(c);
+        }
         out.status = name(r.status);
         out.confirmed = r.status == Status::confirmed;
         out.inconsistent = r.status == Status::inconsistent;
@@ -162,6 +190,7 @@ class Detector {
     frame.points_world.swap(points_);
     out.core_ms = (ros::SteadyTime::now() - start).toSec() * 1000;
     pub_.publish(out);
+    candidates_pub_.publish(candidates);
   }
 
   ros::NodeHandle nh_;
@@ -179,8 +208,8 @@ class Detector {
   History<sensor_msgs::ImageConstPtr> images_{500 * ms, 20};
   Pending<sensor_msgs::PointCloud2ConstPtr> pending_;
   control_time::Timer timer_;
-  ros::Publisher pub_;
-  ros::Subscriber odom_sub_, image_sub_, reset_sub_, cloud_sub_;
+  ros::Publisher pub_, candidates_pub_;
+  ros::Subscriber odom_sub_, image_sub_, reset_sub_, cloud_sub_, target_sub_;
 };
 }  // namespace
 

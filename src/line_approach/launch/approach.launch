@@ -46,6 +46,8 @@
     <remap from="~odom" to="$(arg odom)"/>
     <remap from="~sighting" to="/line_detector/sighting"/>
     <remap from="~reset_detector" to="/line_detector/reset"/>
+    <remap from="~candidates" to="/line_detector/candidates"/>
+    <remap from="~target" to="/line_detector/target"/>
     <remap from="~sent" to="/command_mux/cmd"/>
   </node>
 
