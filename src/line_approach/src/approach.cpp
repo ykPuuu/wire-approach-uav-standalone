@@ -11,6 +11,7 @@ using V2 = Eigen::Vector2d;
 constexpr double kPi = 3.14159265358979323846;
 
 double wrap(double a) { return std::remainder(a, 2 * kPi); }
+double sq(double x) { return x * x; }
 V3 axis(double yaw) { return V3(std::cos(yaw), std::sin(yaw), 0); }
 V3 side(double yaw) { return V3(-std::sin(yaw), std::cos(yaw), 0); }
 
@@ -39,6 +40,20 @@ void glide(double& p, double& v, double& a, double target, double v_max, double 
   V1 p1(p), v1(v), a1(a);
   glide<V1>(p1, v1, a1, V1(target), v_max, a_max, dt);
   p = p1[0]; v = v1[0]; a = a1[0];
+}
+
+// Variance a scalar random-walk filter settles at when measured every dt seconds.
+double steady_variance(double q, double r, double dt = 0.1) {
+  const double a = q * dt;
+  return 0.5 * (-a + std::sqrt(a * a + 4 * a * r));
+}
+
+// One Kalman step for a random-walk state: grow the variance, return the gain, shrink it.
+double kalman_gain(double& var, double q, double r, double dt) {
+  var += q * dt;
+  const double k = var / (var + r);
+  var *= 1 - k;
+  return k;
 }
 }  // namespace
 
@@ -69,7 +84,8 @@ Approach::Approach(const ApproachConfig& c) : cfg_(c), gap_goal_(c.target_gap), 
                    c.max_near, c.max_accel_xy, c.max_accel_z, c.max_yaw_rate, c.max_yaw_accel,
                    c.align_lateral, c.align_yaw, c.align_hold, c.abort_lateral, c.lost_near,
                    c.lost_far, c.max_age, c.search_timeout, c.align_timeout, c.jump_lateral, c.jump_z, c.jump_yaw,
-                   c.hover_gap_tol, c.hover_speed_tol, c.hover_trim_boost, c.max_target_gap, c.gap_rate})
+                   c.hover_gap_tol, c.hover_speed_tol, c.hover_trim_boost, c.max_target_gap, c.gap_rate,
+                   c.kf_meas_pos, c.kf_proc_pos, c.kf_meas_yaw, c.kf_proc_yaw})
     if (!std::isfinite(x) || x <= 0) throw std::invalid_argument("invalid approach limit");
   if (!(c.cone_base >= 0) || !(c.cone_slope >= 0) || !(c.start_margin >= 0) ||
       !(c.final_slack >= 0) || !(c.fence_retreat_margin >= 0) || !(c.gap_margin >= 0) || !(c.trim_rate >= 0) || !(c.max_trim_xy >= 0) || !(c.max_trim_z >= 0) ||
@@ -114,17 +130,27 @@ void Approach::observe(const Sighting& s, double now) {
   if (!line_) {
     // Of the two directions along the wire, keep the one closer to the current heading.
     const double yaw = sp_.yaw + std::remainder(s.yaw - sp_.yaw, kPi);
-    line_ = Line{s.foot, yaw, s.foot.z()};
+    line_ = Line{s.foot, yaw, s.foot.z(), s.stamp,
+                 steady_variance(sq(cfg_.kf_proc_pos), sq(cfg_.kf_meas_pos)),
+                 steady_variance(sq(cfg_.kf_proc_pos), sq(cfg_.kf_meas_pos)),
+                 steady_variance(sq(cfg_.kf_proc_yaw), sq(cfg_.kf_meas_yaw))};
   } else {
     const double turn = std::remainder(s.yaw - line_->yaw, kPi);
     const V3 d = s.foot - line_->point;
     // A sudden move is a different wire or a localisation jump. Treat it as not seen.
     if (std::abs(side(line_->yaw).dot(d)) > cfg_.jump_lateral || std::abs(d.z()) > cfg_.jump_z ||
         std::abs(turn) > cfg_.jump_yaw) return;
-    constexpr double gain = 0.3;
+    // The position along the wire follows the sighting. Sideways offset, height and yaw are
+    // filtered. A long gap between sightings raises the variance, hence the gain.
+    const double dt = std::clamp(s.stamp - line_->stamp, 0.0, 1.0);
     const V3 along = axis(line_->yaw) * axis(line_->yaw).dot(d);
-    line_->point += along + gain * (d - along);
-    line_->yaw = wrap(line_->yaw + gain * turn);
+    const V3 across = side(line_->yaw);
+    const double k_side = kalman_gain(line_->var_side, sq(cfg_.kf_proc_pos), sq(cfg_.kf_meas_pos), dt);
+    const double k_z = kalman_gain(line_->var_z, sq(cfg_.kf_proc_pos), sq(cfg_.kf_meas_pos), dt);
+    const double k_yaw = kalman_gain(line_->var_yaw, sq(cfg_.kf_proc_yaw), sq(cfg_.kf_meas_yaw), dt);
+    line_->point += along + across * (k_side * across.dot(d)) + V3(0, 0, k_z * d.z());
+    line_->yaw = wrap(line_->yaw + k_yaw * turn);
+    line_->stamp = s.stamp;
     line_->floor = std::min(line_->point.z(), s.foot.z());
   }
   seen_ = now;  // time without a usable result, so latency alone never counts as a loss

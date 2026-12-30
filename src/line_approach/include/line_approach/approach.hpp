@@ -58,6 +58,10 @@ struct ApproachConfig {
   // (min_gap + gap_margin + max_trim_z + hover_gap_tol, max_target_gap]. The commanded
   // target_gap then moves towards it at no more than gap_rate (m/s).
   double max_target_gap = 2.0, gap_rate = 0.02;
+  // Wire estimate: one scalar Kalman filter each for sideways offset, height and yaw (random walk
+  // model). Noise values are standard deviations: measurement (m, rad) and process (m/sqrt(s),
+  // rad/sqrt(s)). The defaults give a steady gain of about 0.3 at 10 Hz, the old fixed blend.
+  double kf_meas_pos = 0.03, kf_proc_pos = 0.034, kf_meas_yaw = 0.02, kf_proc_yaw = 0.0227;
   // Vertical plane bounding the permitted side. The normal points into the permitted side.
   // It has no default: the controller refuses to be built without one.
   Eigen::Vector3d fence_point = Eigen::Vector3d::Zero(), fence_normal = Eigen::Vector3d::Zero();
@@ -94,7 +98,8 @@ class Approach {
   void release();  // the planner owns the vehicle again
 
  private:
-  struct Line { Eigen::Vector3d point; double yaw, floor; };
+  // var_* are the Kalman state variances of the sideways offset, height and yaw.
+  struct Line { Eigen::Vector3d point; double yaw, floor, stamp, var_side, var_z, var_yaw; };
   void observe(const Sighting& s, double now);
   void go(Phase phase, double now);
   void retreat(Reason reason, double now);

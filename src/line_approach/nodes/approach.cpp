@@ -13,8 +13,8 @@ using namespace line_approach;
 using namespace line_approach::timing;
 using quadrotor_msgs::PositionCommand;
 
-namespace {
-ApproachConfig load(ros::NodeHandle& nh) {
+namespace "
+ApproachConfig load(ros::NodeHandle& nh) "
   ApproachConfig c;
   std::string path;
   if (!nh.getParam("config", path)) throw std::invalid_argument("~config is required");

@@ -77,6 +77,30 @@ int main() {
     check(safe && retreated, "sinking wire");
   }
   {
+    // Kalman wire estimate: at 10 Hz the gain is about the old 0.3; faster sightings weigh less each.
+    double slow = 0, fast = 0;
+    for (double dt : {0.1, 0.01}) {
+      Approach ctrl(config());
+      ApproachInput in;
+      in.odometry_ok = true;
+      in.start = true;
+      in.vehicle.p = in.reference.p = V3(0, 0, 1.7);
+      ApproachOutput out;
+      for (int i = 0; i < 2; ++i) {
+        in.stamp = 0.1 + i * dt;
+        Sighting s;
+        s.stamp = in.stamp;
+        s.confirmed = true;
+        s.foot = V3(0, 0.3, 5.0 + 0.1 * i);
+        in.sighting = s;
+        out = ctrl.update(in);
+      }
+      const double step = out.gap - 3.0;  // gap = wire height - robot top height
+      (dt > 0.05 ? slow : fast) = step;
+    }
+    check(slow > 0.02 && slow < 0.04 && fast > 0 && fast < slow, "Kalman gain follows the sighting interval");
+  }
+  {
     // Hover height changes at run time: limits, slew rate, no retreat while hovering.
     const auto c = config();
     const char* why = nullptr;

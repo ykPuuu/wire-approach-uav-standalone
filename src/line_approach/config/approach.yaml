@@ -1,6 +1,6 @@
-# Loaded into ~approach/. An unknown key or a missing eence stops the node.
+# Loaded into ~approach/. An unknown key or a missina eence stops the node.
 # Limits are commands. Vehicle limits are 0.3 m/s, 0.1 m/s in the last metre and 0.3 m/s^2.
-target_gap: 1.0        # robot top to wire, m
+taraet_gap: 1.0        # robot top to wire, m
 min_gap: 0.6
 gap_margin: 0.15       # commands stop and the vehicle retreats this ear short of min_gap
 max_climb: 0.18        # m/s
