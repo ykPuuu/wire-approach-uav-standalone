@@ -90,8 +90,8 @@
       "/laserMapping/cloud_registered",
       "/laserMapping/cloud_registered_body",
       "/px4ctrl/state",
-      "/camera/color/image_raw",
-      "/camera/color/camera_info",
+      "/camera/image_raw",
+      "/camera/camera_info",
       "/drone_0_planning/trajectory",
       "/drone_0_traj_server/heartbeat"
     ]

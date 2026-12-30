@@ -10,7 +10,7 @@ struct BagOptions {
   // The world cloud is voxelised at 0.5 m by default, too coarse for a wire.
   std::string cloud_topic = "/laserMapping/cloud_registered_body";
   std::string odom_topic = "/ekf/ekf_odom";
-  std::string image_topic = "/camera/color/image_raw";
+  std::string image_topic = "/camera/image_raw";
   bool imu_is_body = false;  // Caller has verified identity rotation AND translation.
   bool odom_is_imu = false;  // odom_topic carries the IMU pose (child_frame_id "imu" or empty).
 };

@@ -34,6 +34,7 @@ check 'Ubuntu 20.04' grep -q 'VERSION_ID="20.04"' /etc/os-release
 check 'ROS Noetic' bash -c 'source /opt/ros/noetic/setup.bash && test "$(rosversion -d)" = noetic'
 check 'catkin_make' command -v catkin_make
 check 'roscore tools' command -v rospack
+check 'usb_cam package' bash -c 'source /opt/ros/noetic/setup.bash && rospack find usb_cam >/dev/null'
 check 'CMake' command -v cmake
 check 'compiler' command -v g++
 check 'nvpmodel' command -v nvpmodel

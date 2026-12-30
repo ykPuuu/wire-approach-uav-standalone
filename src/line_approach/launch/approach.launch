@@ -19,7 +19,7 @@
   <arg name="cloud" default="/laserMapping/cloud_registered_body"/>
   <arg name="mission_test" default="false"/>
   <arg name="prefix" value="$(eval 'mission_' if arg('mission_test') else '')"/>
-  <arg name="image" default="/camera/color/image_raw"/>
+  <arg name="image" default="/camera/image_raw"/>
 
   <node pkg="line_approach" type="$(arg prefix)line_detector" name="line_detector" output="screen">
     <param name="config" value="$(arg config)"/>

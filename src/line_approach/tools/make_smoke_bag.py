@@ -53,7 +53,7 @@ def main():
             bag.write("/ekf/ekf_odom", odom, odom.header.stamp)
             bag.write("/laserMapping/cloud_registered", points, points.header.stamp)
             bag.write("/laserMapping/cloud_registered_body", body, body.header.stamp)
-            bag.write("/camera/color/image_raw", rgb, rgb.header.stamp)
+            bag.write("/camera/image_raw", rgb, rgb.header.stamp)
     print("8 synthetic frames, lateral 0.15 m, top gap 1.50 m, final image shifted +0.22 m")
 
 

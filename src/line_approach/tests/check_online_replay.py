@@ -21,7 +21,7 @@ while time.monotonic() < deadline and not sub.get_num_connections():
 # Pace on the monotonic clock. Never catch up by bursting after a host stall.
 with rosbag.Bag(bag) as recording:
     messages = list(recording.read_messages(topics=["/ekf/ekf_odom", "/laserMapping/cloud_registered_body",
-                                                    "/camera/color/image_raw"]))
+                                                    "/camera/image_raw"]))
 clock = rospy.Publisher("/clock", Clock, queue_size=100, latch=True)
 publishers = {}
 for topic, m, _ in messages:

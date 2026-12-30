@@ -32,12 +32,13 @@ JOBS=2 bash src/line_approach/tools/orin_build.sh
 4. 确认 `line_detector/sighting` 的状态、`core_ms`、时间戳和拒识原因。
 5. 在地面静态测试中验证 `command_mux` 的来源切换、手动接管和急停。
 6. 记录 `tegrastats --interval 1000`、节点日志、点云频率、识别延迟 P95、最长间隔、丢帧和 RSS。
-7. 纯雷达稳定后，再开启 D435 彩色图像并重复同一组记录。
+7. 纯雷达稳定后，再启动 USB 单目摄像头并重复同一组记录。
 
 示例启动方式如下。配置中的测绘点、围栏、相机内外参（含 `distortion`）和机体外参必须替换为实测值。若 IMU 与机体系重合则传 `imu_is_body:=true`；若存在安装偏移，则在 `surveyed.yaml` 中填写 `imu_translation_body` 和 `imu_rotation_body`（若 `/ekf/ekf_odom` 本身在 IMU 帧下，另加 `odom_is_imu:=true`；此时姿态仍须经 PX4 `SENS_BOARD_ROT` 与机体对齐）。
 
 ```bash
 roslaunch line_approach px4ctrl_lio.launch
+roslaunch line_approach usb_camera_mono.launch video_device:=/dev/video0
 roslaunch line_approach approach.launch \
   config:=/path/to/surveyed.yaml \
   approach_config:=/path/to/approach.yaml \
@@ -61,4 +62,4 @@ roslaunch line_approach approach.launch \
 
 ## 当前验证边界
 
-仓库已经完成固定步长阶段 4 的 20/20 仿真。Orin 预检和低负载构建脚本已加入主分支。当前环境无法完成板端 SSH 登录，因此尚未取得 Orin Nano 上的真实延迟、温度、内存、点云丢帧和 faster-lio 并行负载记录。真实雷达、D435、MAVROS 和 PX4 仍需在地面测试中验证。
+仓库已经完成固定步长阶段 4 的 20/20 仿真。Orin 预检和低负载构建脚本已加入主分支。当前环境无法完成板端 SSH 登录，因此尚未取得 Orin Nano 上的真实延迟、温度、内存、点云丢帧和 faster-lio 并行负载记录。真实雷达、USB 单目摄像头、MAVROS 和 PX4 仍需在地面测试中验证。

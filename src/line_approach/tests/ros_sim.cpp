@@ -176,7 +176,7 @@ class Sim {
     state_pub_ = nh_.advertise<mavros_msgs::State>("/mavros/state", 10);
     ext_pub_ = nh_.advertise<mavros_msgs::ExtendedState>("/mavros/extended_state", 10);
     cloud_pub_ = nh_.advertise<sensor_msgs::PointCloud2>("/laserMapping/cloud_registered_body", 2);
-    image_pub_ = nh_.advertise<sensor_msgs::Image>("/camera/color/image_raw", 2);
+    image_pub_ = nh_.advertise<sensor_msgs::Image>("/camera/image_raw", 2);
     if (full_) {  // the operator, on the same topics as sh_files/*.sh
       map_pub_ = nh_.advertise<sensor_msgs::PointCloud2>("/laserMapping/cloud_registered", 2);
       takeoff_land_pub_ = nh_.advertise<quadrotor_msgs::TakeoffLand>("/px4ctrl/takeoff_land", 1);

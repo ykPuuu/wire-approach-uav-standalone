@@ -65,14 +65,14 @@ ln -s "$PWD" "$PWD/../Utils/quadrotor_msgs" "$PWD/../Utils/uav_utils" \
 exe="$work/devel/lib/line_approach/line_eval"
 "$exe" --bag /path/to/recording.bag --config /path/to/calibrated.yaml \
   --cloud /laserMapping/cloud_registered_body --imu-is-body --odom /ekf/ekf_odom \
-  --image /camera/color/image_rect_color --csv "$work/observations.csv"
+  --image /camera/image_raw --csv "$work/observations.csv"
 ```
 
 | 输入 | 约定 |
 | --- | --- |
 | `--cloud` | 默认 `/laserMapping/cloud_registered_body`，`sensor_msgs/PointCloud2`，浮点 XYZ，帧名 `imu`。须先核实 IMU 和机体系旋转、平移均为单位变换，再加 `--imu-is-body`，否则拒绝读取。也接受 `world` 帧点云，但 `/laserMapping/cloud_registered` 默认经过 0.5 m 体素降采样，不适合找线。不直接解码原始 Livox CustomMsg。 |
 | `--odom` | 默认 `/ekf/ekf_odom`，`nav_msgs/Odometry`，父帧 `world`。空子帧须由使用者确认代表机体，支持 `body`、`base_link` 及显式确认的 `imu`。 |
-| `--image` | 默认 `/camera/color/image_raw`。输入应已校正为针孔图像，BGR8 或 RGB8，分辨率与 YAML 一致。库不去畸变。若原图有畸变，请提供经校正的话题及对应内参。 |
+| `--image` | 默认 `/camera/image_raw`。输入应已校正为针孔图像，BGR8 或 RGB8，分辨率与 YAML 一致。库不去畸变。若原图有畸变，请提供经校正的话题及对应内参。 |
 | 纯雷达基线 | 显式加 `--lidar-only`，或在 YAML 中设 `enable_vision: false`。启用视觉时，雷达测得的竖直间隙小于 2 m 才进行视觉核验，缺图或不一致时拒绝输出位置。 |
 
 程序按各话题的消息头时间戳取最近邻，默认最大偏差 50 ms。云时间须严格递增，里程计和图像时间不可倒退。无有效里程计时跳过该云并统计数量。未做运动补偿或 TF 自动推断。只有原始点云的旧录包需要先离线生成去畸变点云与位姿。无标注录包仅输出估计量和耗时，不能报告识别率。

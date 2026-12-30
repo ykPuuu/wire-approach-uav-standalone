@@ -21,4 +21,5 @@
   <exec_depend>px4ctrl</exec_depend>
   <depend>nav_msgs</depend>
   <depend>sensor_msgs</depend>
+  <exec_depend>usb_cam</exec_depend>
 </package>
