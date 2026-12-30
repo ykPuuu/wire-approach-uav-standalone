@@ -16,6 +16,13 @@ void CommandSwitch::interrupt() {
   approach_blocked_ = false;
 }
 
+void CommandSwitch::expire_approach() {
+  source_ = Source::none;
+  handover_.reset();
+  planner_gated_ = true;
+  approach_blocked_ = false;
+}
+
 void CommandSwitch::silence() {
   source_ = Source::none;
   last_.reset();
@@ -66,9 +73,17 @@ std::optional<Setpoint> CommandSwitch::update(const SwitchInput& in) {
   const bool ended = source_ == Source::approach;
   if (ended) planner_gated_ = true;
   if (in.planner && planner_gated_) {
-    if (ended && last_ && in.vehicle && (in.planner->p - in.vehicle->p).norm() <= max_offset &&
-        (in.planner->p - last_->p).norm() <= max_offset) {
+    // While px4ctrl is still in CMD_CTRL after a non-manual approach end (< 0.3 s), blend
+    // from the last sent setpoint (which includes wind trim) instead of jumping to vehicle->p.
+    const bool continue_from_last =
+        last_ && in.vehicle &&
+        (ended || (in.stamp >= last_stamp_ && in.stamp - last_stamp_ < 0.3)) &&
+        (in.planner->p - in.vehicle->p).norm() <= max_offset &&
+        (in.planner->p - last_->p).norm() <= max_offset &&
+        (last_->p - in.vehicle->p).norm() <= max_offset;
+    if (continue_from_last) {
       handover_.emplace(*last_, *in.planner);
+      if (!ended) last_stamp_ = in.stamp;
       planner_gated_ = false;
     } else if (!ended && in.vehicle && (in.planner->p - in.vehicle->p).norm() <= max_offset) {
       // px4ctrl was hovering here. traj_server restarts with its heading from before the approach.
@@ -85,15 +100,17 @@ std::optional<Setpoint> CommandSwitch::update(const SwitchInput& in) {
   return publish(*in.planner, in.stamp);
 }
 
-void CommandRouter::revoke() {
+void CommandRouter::revoke(bool clear_last) {
   if (active_) blocked_ = active_;
   active_.reset();
-  sw_.interrupt();
+  if (clear_last) sw_.interrupt();
+  else sw_.expire_approach();
 }
 
 void CommandRouter::reset_clock() {
-  revoke();
-  planner_ = approach_ = {};
+  revoke(true);
+  planner_.reset();
+  approach_.reset();
   last_output_ = 0;
 }
 
@@ -102,9 +119,14 @@ std::optional<Setpoint> CommandRouter::handle(timing::Now now, bool manual,
     std::uint32_t session) {
   constexpr Ns timeout = 100 * timing::ms;
   // Expire BEFORE overwriting any timestamp, even when a callback beats the watchdog.
-  if ((active_ && (manual || !approach_.fresh(now, timeout))) ||
-      (source() == Source::planner &&
-       (!planner_.fresh(now, timeout) || (manual && sw_.blending())))) revoke();
+  if (manual && (active_ || sw_.planner_gated() ||
+                 (source() == Source::planner && sw_.blending()))) {
+    revoke(true);
+  } else if (active_ && !approach_.fresh(now, timeout)) {
+    revoke(false);
+  } else if (source() == Source::planner && !planner_.fresh(now, timeout)) {
+    revoke(true);
+  }
   if (event == Source::none) return {};
   if (!target.p.allFinite() || !target.v.allFinite() || !target.a.allFinite() ||
       !std::isfinite(target.yaw) || !std::isfinite(target.yaw_rate)) return {};

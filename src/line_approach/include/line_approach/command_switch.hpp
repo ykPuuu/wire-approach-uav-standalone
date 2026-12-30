@@ -23,8 +23,10 @@ class CommandSwitch {
   // blended in from the last approach setpoint or, after a pause, from the vehicle pose.
   std::optional<Setpoint> update(const SwitchInput& in);
   void interrupt();
+  void expire_approach();
   Source source() const { return source_; }
   bool blending() const { return handover_.has_value(); }
+  bool planner_gated() const { return planner_gated_; }
 
   static constexpr double max_offset = 0.5;  // m, largest offset ever blended away
 
@@ -48,15 +50,17 @@ class CommandRouter {
                                  Source event = Source::none, Ns stamp = 0,
                                  const Setpoint& target = {}, std::uint32_t session = 0);
   void reset_clock();
+  void set_lead(Ns max_lead) { planner_.set_lead(max_lead); approach_.set_lead(max_lead); }
   Source source() const { return sw_.source(); }
   bool blending() const { return sw_.blending(); }
+  bool planner_gated() const { return sw_.planner_gated(); }
  private:
   CommandSwitch sw_;
   timing::Stream planner_, approach_;
   double planner_yaw_ = 0;
   Ns last_output_ = 0;
   std::optional<std::uint32_t> active_, blocked_;
-  void revoke();
+  void revoke(bool clear_last = true);
 };
 
 }  // namespace line_approach

@@ -193,6 +193,31 @@ int main() {
           "interrupted blend needs a nearby target again");
   }
   {
+    using namespace timing;
+    // Live planner resuming immediately after non-manual approach end blends from last setpoint
+    // (preserving wind trim with zero step), whereas pause >= 300 ms or manual starts from vehicle.
+    CommandRouter r;
+    const auto time = [](Ns t) { return Now{t * ms, (t + 5000) * ms}; };
+    check(r.handle(time(1000), false, at(0), Source::approach, 1000 * ms, at(0.15), 1).has_value(),
+          "approach starts with wind-trim offset");
+    auto immediate = r.handle(time(1105), false, at(0), Source::planner, 1105 * ms, at(0.05));
+    check(immediate && (immediate->p - at(0.15).p).norm() < 1e-9 && r.blending(),
+          "immediate live planner blends from last approach setpoint without jump");
+    check(r.handle(time(1200), false, at(0), Source::approach, 1200 * ms, at(0.15), 2).has_value(),
+          "second approach starts");
+    check(!r.handle(time(1305), false, at(0)) && r.source() == Source::none,
+          "approach expires cleanly on watchdog");
+    check(!r.handle(time(1320), true, at(0)), "manual flick after expiry clears last setpoint");
+    auto after_manual = r.handle(time(1330), false, at(0), Source::planner, 1330 * ms, at(0.05));
+    check(after_manual && (after_manual->p - at(0).p).norm() < 1e-9,
+          "planner after manual starts from measured pose");
+    check(r.handle(time(1400), false, at(0), Source::approach, 1400 * ms, at(0.15), 3).has_value(),
+          "third approach starts");
+    auto after_pause = r.handle(time(1750), false, at(0), Source::planner, 1750 * ms, at(0.05));
+    check(after_pause && (after_pause->p - at(0).p).norm() < 1e-9,
+          "planner after >= 300 ms pause starts from measured pose");
+  }
+  {
     auto moving = at(0);
     moving.yaw_rate = 0.4;
     check(!Handover(moving, at(0)).settled(), "yaw rate must also settle");

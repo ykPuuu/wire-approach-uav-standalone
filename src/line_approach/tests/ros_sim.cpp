@@ -765,6 +765,7 @@ class Sim {
         full_ || sc_ == "nominal" || sc_ == "live_planner" || sc_ == "far_planner" ? "finished"
         : sc_ == "takeover_command" || sc_ == "takeover_mode" ? "takeover"
         : sc_ == "rc_lost" ? "abort" : sc_ == "odometry_lost" ? "odometry"
+        : sc_ == "clock_back" ? "clock"
         : sc_ == "refuse_start" || sc_ == "approach_killed" ? "" : "line_lost";
     if (!want.empty() && reason_ != want) fail("reason " + reason_ + " expected " + want);
     if (min_gap_ < 0.6 || min_cmd_gap_ < 0.6) fail("minimum gap");

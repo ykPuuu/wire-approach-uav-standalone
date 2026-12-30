@@ -27,8 +27,12 @@ class Epoch {
 class Stream {
  public:
   static constexpr Ns lead = 15 * ms;
+  explicit Stream(Ns max_lead = lead) : lead_(std::max<Ns>(0, max_lead)) {}
+  void set_lead(Ns max_lead) { lead_ = std::max<Ns>(0, max_lead); }
+  Ns max_lead() const { return lead_; }
+  void reset() { stamp_ = arrival_ = sample_ = 0; }
   bool accept(Ns stamp, Now now, Ns limit) {
-    if (stamp <= stamp_ || now.ros <= 0 || stamp > now.ros + lead || now.ros - stamp >= limit)
+    if (stamp <= stamp_ || now.ros <= 0 || stamp > now.ros + lead_ || now.ros - stamp >= limit)
       return false;
     stamp_ = stamp;
     arrival_ = now.control;
@@ -37,11 +41,12 @@ class Stream {
   }
   bool fresh(Now now, Ns limit) const {
     return stamp_ > 0 && now.control >= arrival_ && now.control - sample_ < limit &&
-           now.ros >= stamp_ - lead && now.ros - stamp_ < limit;
+           now.ros >= stamp_ - lead_ && now.ros - stamp_ < limit;
   }
   Ns stamp() const { return stamp_; }
   Ns sample() const { return sample_; }
  private:
+  Ns lead_ = lead;
   Ns stamp_ = 0, arrival_ = 0, sample_ = 0;
 };
 

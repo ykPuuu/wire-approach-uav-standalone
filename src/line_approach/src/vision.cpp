@@ -105,6 +105,7 @@ Vision detect_image(const Frame& frame, const Wire& lidar, const Config& cfg) {
       image.cols != c.width || image.rows != c.height ||
       c.width < 64 || c.height < 64 || c.width > 4096 || c.height > 4096 ||
       !(c.fx > 0 && c.fy > 0) || !std::isfinite(c.fx + c.fy + c.cx + c.cy) ||
+      !std::all_of(c.distortion.begin(), c.distortion.end(), [](double v) { return std::isfinite(v); }) ||
       !std::isfinite(lidar.yaw) || !lidar.foot_world.allFinite())
     return {};
 
@@ -126,6 +127,27 @@ Vision detect_image(const Frame& frame, const Wire& lidar, const Config& cfg) {
   const double pixel_m = h / std::min(c.fx, c.fy);
   const double bin = std::clamp(3 * pixel_m, 0.008, 0.028);
   const int radius = static_cast<int>(std::clamp(0.06 / pixel_m, 12.0, 26.0));
+  const bool has_dist = std::any_of(c.distortion.begin(), c.distortion.end(),
+                                    [](double v) { return v != 0.0; });
+  const auto unproject = [&](double u, double v) -> Vec {
+    double x = (u - c.cx) / c.fx;
+    double y = (v - c.cy) / c.fy;
+    if (has_dist) {
+      const double xd = x, yd = y;
+      const double k1 = c.distortion[0], k2 = c.distortion[1],
+                   p1 = c.distortion[2], p2 = c.distortion[3], k3 = c.distortion[4];
+      for (int iter = 0; iter < 8; ++iter) {
+        const double r2 = x * x + y * y;
+        const double rad = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3));
+        const double dx = 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x);
+        const double dy = p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y;
+        if (!(rad > 0.1)) return Vec(nan_value, nan_value, 0.0);
+        x = (xd - dx) / rad;
+        y = (yd - dy) / rad;
+      }
+    }
+    return Vec(x, y, 1.0);
+  };
   std::vector<int> grey(length);
   std::vector<Sample> samples;
   samples.reserve(2 * (extent / stride + 1));
@@ -154,7 +176,7 @@ Vision detect_image(const Frame& frame, const Wire& lidar, const Config& cfg) {
       if (i - first > radius) continue;
       const double mid = 0.5 * (first + i - 1);
       const double u = rows ? mid : r, v = rows ? r : mid;
-      const Vec ray = camera.linear() * Vec((u - c.cx) / c.fx, (v - c.cy) / c.fy, 1);
+      const Vec ray = camera.linear() * unproject(u, v);
       if (!(ray.z() > 0.2)) continue;
       // A locally horizontal tangent is assumed. Only the depth comes from lidar.
       const Vec q = camera.translation() - top + ray * (h / ray.z());

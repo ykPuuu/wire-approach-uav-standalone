@@ -113,12 +113,13 @@ int evaluate(int argc, char** argv) {
     else if (key == "--odom") opt.odom_topic = value();
     else if (key == "--image") opt.image_topic = value();
     else if (key == "--imu-is-body") opt.imu_is_body = true;
+    else if (key == "--odom-is-imu") opt.odom_is_imu = true;
     else throw std::invalid_argument("unknown argument: " + key);
   }
   if (synthetic != path.empty() || (synthetic && !yaml.empty()) ||
       (!synthetic && (yaml.empty() || output.empty() || sensor.mid360 || single_scan)))
     throw std::invalid_argument("line_eval (--synthetic [--first-seed N] [--mid360 [--single-scan --wire-mm D --tilt-deg A]] | --bag FILE --config YAML --csv OUT) "
-                                "[--lidar-only] [--cloud TOPIC --odom TOPIC --image TOPIC --imu-is-body]");
+                                "[--lidar-only] [--cloud TOPIC --odom TOPIC --image TOPIC --imu-is-body --odom-is-imu]");
   std::ofstream csv;
   if (!output.empty()) {
     if (std::ifstream(output).good()) throw std::invalid_argument("CSV already exists: " + output);

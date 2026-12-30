@@ -83,6 +83,12 @@ void Approach::retreat(Reason reason, double now) {
   // Stop sideways motion within the limits, then sink along the corridor already flown.
   const V2 v = sp_.v.head<2>();
   hold_.head<2>() = sp_.p.head<2>() + v * v.norm() / cfg_.max_accel_xy;
+  // Keep every retreat inside the fence; on a fence violation pull back by a clear margin.
+  const double min_clearance = reason == Reason::fence ? 0.5 : 0.0;
+  const double clearance = cfg_.fence_normal.head<2>().dot(
+      hold_.head<2>() - cfg_.fence_point.head<2>());
+  if (clearance < min_clearance)
+    hold_.head<2>() += (min_clearance - clearance) * cfg_.fence_normal.head<2>();
   hold_.z() = std::min(start_z_, sp_.p.z());
   go(Phase::retreat, now);
 }

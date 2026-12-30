@@ -17,7 +17,24 @@ ApproachConfig load(ros::NodeHandle& nh) {
   ApproachConfig c;
   std::string path;
   if (!nh.getParam("config", path)) throw std::invalid_argument("~config is required");
-  c.robot_top_body = load_config(path).robot_top_body;  // one source for both nodes
+  const Config det = load_config(path);
+  bool imu_is_body = false, odom_is_imu = false;
+  nh.param("imu_is_body", imu_is_body, false);
+  nh.param("odom_is_imu", odom_is_imu, false);
+  if (imu_is_body && det.has_body_from_imu && !det.body_from_imu.isApprox(Pose::Identity(), 1e-6))
+    throw std::invalid_argument("imu_is_body:=true conflicts with non-identity imu_*_body in config");
+  if (odom_is_imu && !(imu_is_body || det.has_body_from_imu))
+    throw std::invalid_argument("odom_is_imu:=true requires imu_is_body:=true or imu_*_body in config");
+  // px4ctrl, traj_server and command_mux all control the ~odom frame directly.
+  // When ~odom is the IMU frame, attitude must already be body-aligned (via PX4 SENS_BOARD_ROT),
+  // and robot_top_body is shifted by the IMU-to-body translation into the controlled odom frame.
+  if (odom_is_imu) {
+    if (!det.body_from_imu.linear().isApprox(Eigen::Matrix3d::Identity(), 1e-6))
+      throw std::invalid_argument("odom_is_imu:=true with rotated imu_rotation_body is incompatible with px4ctrl; align PX4 SENS_BOARD_ROT");
+    c.robot_top_body = det.body_from_imu.inverse() * det.robot_top_body;
+  } else {
+    c.robot_top_body = det.robot_top_body;  // one source for both nodes
+  }
   const std::map<std::string, double*> scalars{
       {"target_gap", &c.target_gap}, {"min_gap", &c.min_gap}, {"gap_margin", &c.gap_margin},
       {"max_climb", &c.max_climb}, {"final_climb", &c.final_climb}, {"final_zone", &c.final_zone},
@@ -53,7 +70,20 @@ ApproachConfig load(ros::NodeHandle& nh) {
 
 class Node {
  public:
-  explicit Node(ros::NodeHandle nh) : nh_(nh), cfg_(load(nh)), control_(cfg_), pilot_(nh_) {
+  explicit Node(ros::NodeHandle nh)
+      : nh_(nh), cfg_(load(nh)), control_(cfg_), pilot_(nh_) {
+    bool imu_is_body = false;
+    nh_.param("imu_is_body", imu_is_body, false);
+    nh_.param("odom_is_imu", odom_is_imu_, false);
+    allow_odom_imu_ = imu_is_body || odom_is_imu_;
+    double lead_s = 0.015;
+    nh_.param("max_clock_lead", lead_s, 0.015);
+    if (!std::isfinite(lead_s) || lead_s < 0.0 || lead_s > 0.2)
+      throw std::invalid_argument("max_clock_lead must be in [0, 0.2] s");
+    const Ns lead = std::llround(lead_s * 1e9);
+    odom_time_.set_lead(lead);
+    sighting_time_.set_lead(lead);
+    sent_time_.set_lead(lead);
     cmd_pub_ = nh_.advertise<PositionCommand>("cmd", 1);
     status_pub_ = nh_.advertise<ApproachStatus>("status", 10);
     reset_pub_ = nh_.advertise<std_msgs::Empty>("reset_detector", 1);
@@ -74,9 +104,12 @@ class Node {
   Now clock() {
     const auto now = control_time::now();
     if (epoch_.changed(now)) {
+      if (phase_ != Phase::idle || start_request_) clock_aborted_ = true;
       control_ = Approach(cfg_);
       pending_.reset();
-      odom_time_ = sighting_time_ = sent_time_ = {};
+      odom_time_.reset();
+      sighting_time_.reset();
+      sent_time_.reset();
       start_request_ = finish_request_ = abort_request_ = false;
       start_stamp_ = last_tick_ = 0;
       ROS_WARN("[approach] clock moved backwards, explicit start required");
@@ -92,7 +125,9 @@ class Node {
 
   void odom(const nav_msgs::Odometry& m) {
     try {
-      const Pose pose = body_pose(m, true);
+      // Keep vehicle_ in the raw ~odom frame tracked by px4ctrl, traj_server and command_mux.
+      // Passing odom_is_imu_ also rejects conflicting body/base_link child_frame_id when true.
+      const Pose pose = body_pose(m, allow_odom_imu_, Pose::Identity(), odom_is_imu_);
       const auto& v = m.twist.twist.linear;
       const Eigen::Vector3d velocity(v.x, v.y, v.z);
       if (!velocity.allFinite() || !odom_time_.accept(m.header.stamp.toNSec(), clock(), 200 * ms)) return;
@@ -162,6 +197,7 @@ class Node {
     const bool settled = phase_ != Phase::idle && in.stamp - started_ > 1.0;
     in.takeover = pilot_.takeover(now) || stalled || (settled && !pilot_.following_commands());
     if (start_request_) {
+      clock_aborted_ = false;
       if (sent_time_.fresh(now, 100 * ms)) {
         in.reference = sent_;
       } else {
@@ -190,9 +226,12 @@ class Node {
       cmd.header.stamp.fromNSec(now.ros);
       cmd_pub_.publish(cmd);
     }
+    const char* reason = (clock_aborted_ && out.phase == Phase::idle && out.reason == Reason::none)
+                             ? "clock"
+                             : name(out.reason);
     const bool changed = out.phase != phase_;
     if (changed) {
-      ROS_INFO("[approach] %s -> %s (%s)", name(phase_), name(out.phase), name(out.reason));
+      ROS_INFO("[approach] %s -> %s (%s)", name(phase_), name(out.phase), reason);
       phase_ = out.phase;
       entered_ = in.stamp;
       finish_request_ = abort_request_ = false;
@@ -202,7 +241,7 @@ class Node {
       s.header.stamp = ros::Time::now();
       s.header.frame_id = "world";
       s.phase = name(out.phase);
-      s.reason = name(out.reason);
+      s.reason = reason;
       s.active = out.active;
       s.limited = out.limited;
       s.gap = out.gap;
@@ -216,6 +255,7 @@ class Node {
 
   ros::NodeHandle nh_;
   const ApproachConfig cfg_;
+  bool allow_odom_imu_ = false, odom_is_imu_ = false;
   Approach control_;
   Pilot pilot_;
   Vehicle vehicle_;
@@ -228,7 +268,7 @@ class Node {
   std::uint32_t session_ = static_cast<std::uint32_t>(ros::WallTime::now().toNSec() / ms);
   Phase phase_ = Phase::idle;
   double started_ = 0, entered_ = 0;
-  bool start_request_ = false, finish_request_ = false, abort_request_ = false;
+  bool start_request_ = false, finish_request_ = false, abort_request_ = false, clock_aborted_ = false;
   unsigned ticks_ = 0;
   ros::Publisher cmd_pub_, status_pub_, reset_pub_;
   ros::Subscriber odom_sub_, sighting_sub_, sent_sub_;
