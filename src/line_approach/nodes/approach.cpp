@@ -141,7 +141,10 @@ class Node {
   void sighting(const LineSighting& m) {
     const auto now = clock();
     const Ns stamp = m.header.stamp.toNSec();
-    if (stamp <= start_stamp_ || !sighting_time_.accept(stamp, now, 1000 * ms)) return;
+    // Use the monotonic callback arrival for control age.  ROS time remains a
+    // packet-ordering and maximum-lag guard, so queued old detections cannot
+    // become fresh merely because they reached this node late.
+    if (stamp <= start_stamp_ || !sighting_time_.accept_arrival(stamp, now, 1000 * ms)) return;
     Sighting s;
     s.stamp = sighting_time_.sample() * 1e-9;
     s.confirmed = m.confirmed;
@@ -161,7 +164,7 @@ class Node {
     if (!odom_time_.fresh(now, 200 * ms)) return reply(res, false, "no odometry");
     if (!pilot_.rc_ok(now)) return reply(res, false, "no RC link");
     if (pilot_.takeover(now)) return reply(res, false, "vehicle is not under automatic control");
-    if (!sighting_time_.fresh(now, 1000 * ms)) return reply(res, false, "line detector is silent");
+    if (!sighting_time_.fresh_arrival(now, 1000 * ms)) return reply(res, false, "line detector is silent");
     if (!cmd_pub_.getNumSubscribers()) return reply(res, false, "command switch is not connected");
     start_request_ = true;
     return reply(res, true, "searching");

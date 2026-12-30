@@ -35,6 +35,22 @@ int main() {
   check(wide.max_lead() == 50 * ms && wide.accept(t.ros + 40 * ms, t, limit),
         "reset preserves configured clock lead");
 
+  // Detector output is ordered by ROS stamp but must age from callback arrival
+  // when ROS time is paused or from another epoch.
+  Stream arrival;
+  check(arrival.accept_arrival(950 * ms, {1000 * ms, 5000 * ms}, limit) &&
+        arrival.sample() == 5000 * ms,
+        "arrival-time sample uses monotonic control clock");
+  check(arrival.fresh_arrival({0, 5000 * ms + limit - 1}, limit) &&
+        !arrival.fresh_arrival({0, 5000 * ms + limit}, limit),
+        "arrival-time freshness ignores ROS clock");
+  check(!arrival.accept_arrival(949 * ms, {1000 * ms, 5000 * ms}, limit) &&
+        !arrival.accept_arrival(951 * ms, {1000 * ms, 4999 * ms}, limit),
+        "arrival stream rejects reorder and rollback");
+  Stream stale;
+  check(!stale.accept_arrival(800 * ms, {1000 * ms, 5000 * ms}, limit),
+        "arrival stream rejects queued stale data");
+
   Pending<int> q;
   q.push(10, 1, 1); q.push(11, 2, 2); q.push(11, 3, 3); q.push(9, 4, 4);
   check(q.front()->arrival == 1 && q.front()->value == 1, "independent deadlines");

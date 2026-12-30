@@ -1,4 +1,5 @@
 #include "line_approach/approach.hpp"
+#include <Eigen/Geometry>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -73,6 +74,19 @@ int main() {
       retreated |= b.out.phase == Phase::retreat;
     }
     check(safe && retreated, "sinking wire");
+  }
+  {
+    // The calibrated top point is transformed by the measured attitude.  A
+    // pitched vehicle therefore receives a different vehicle-height target
+    // while preserving the requested wire-to-top-point gap.
+    Bench b;
+    const auto c = config();
+    b.in.vehicle.R = Eigen::AngleAxisd(0.3, V3::UnitY()).toRotationMatrix();
+    b.until(Phase::hover);
+    const double top_z = (b.in.vehicle.R * c.robot_top_body).z();
+    const double actual_gap = b.wire.z() - (b.out.setpoint.p.z() + top_z);
+    check(std::abs(actual_gap - c.target_gap) < 0.05,
+          "clearance target uses the tilted top point");
   }
   {
     Bench b;

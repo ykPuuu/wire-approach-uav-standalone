@@ -68,11 +68,6 @@ Approach::Approach(const ApproachConfig& c) : cfg_(c) {
     throw std::invalid_argument("a vertical fence with a unit normal is required");
 }
 
-V3 Approach::top_offset(double yaw) const {
-  return cfg_.robot_top_body.x() * axis(yaw) + cfg_.robot_top_body.y() * side(yaw) +
-         cfg_.robot_top_body.z() * V3::UnitZ();
-}
-
 void Approach::go(Phase phase, double now) {
   phase_ = phase;
   entered_ = aligned_since_ = now;
@@ -173,6 +168,11 @@ ApproachOutput Approach::update(const ApproachInput& in) {
   if (in.sighting && phase_ != Phase::retreat && phase_ != Phase::done) observe(*in.sighting, now);
 
   const V3 top = in.vehicle.p + in.vehicle.R * cfg_.robot_top_body;
+  // All clearance calculations use the calibrated top point in world
+  // coordinates.  This remains correct while the aircraft is rolled or
+  // pitched, unlike subtracting robot_top_body.z() alone.
+  const V3 top_offset_world = in.vehicle.R * cfg_.robot_top_body;
+  const double top_z_offset = top_offset_world.z();
   const double heading = std::atan2(in.vehicle.R(1, 0), in.vehicle.R(0, 0));
   if (line_) {
     out.gap = line_->point.z() - top.z();
@@ -234,9 +234,9 @@ ApproachOutput Approach::update(const ApproachInput& in) {
   double yaw_target = sp_.yaw, climb = cfg_.max_climb, travel = cfg_.max_near;
   double ceiling = std::numeric_limits<double>::infinity();
   if (line_)
-    ceiling = line_->floor - cfg_.min_gap - cfg_.gap_margin - cfg_.robot_top_body.z();
+    ceiling = line_->floor - cfg_.min_gap - cfg_.gap_margin - top_z_offset;
   if (guided) {
-    const V3 offset = sp_.p + top_offset(sp_.yaw) - trim_ - top;
+    const V3 offset = sp_.p + top_offset_world - trim_ - top;
     // At hover the horizontal tracking offset is dominated by disturbances.
     // Follow a changing crosswind faster, without increasing the vertical gain.
     const double xy_rate = phase_ == Phase::hover ? 4.0 * cfg_.trim_rate : cfg_.trim_rate;
@@ -247,14 +247,14 @@ ApproachOutput Approach::update(const ApproachInput& in) {
     trim_.z() = std::clamp(trim_.z(), -cfg_.max_trim_z, cfg_.max_trim_z);
     const V3 u = axis(line_->yaw);
     const V3 above = line_->point + u * u.dot(hold_ - line_->point);
-    const V3 centre = above - top_offset(sp_.yaw);
+    const V3 centre = above - top_offset_world;
     target.head<2>() = centre.head<2>() + trim_.head<2>();
     yaw_target = line_->yaw;
     if (phase_ == Phase::align) {
       travel = cfg_.max_far;
       target.z() = start_z_ + trim_.z();
     } else {
-      target.z() = line_->point.z() - cfg_.target_gap - cfg_.robot_top_body.z() + trim_.z();
+      target.z() = line_->point.z() - cfg_.target_gap - top_z_offset + trim_.z();
       // Slow to final_climb before the last metre begins, with room for estimate error and lag.
       const double left = target.z() - sp_.p.z() - cfg_.final_zone - 0.18;
       climb = left > 0 ? std::min(cfg_.max_climb, std::sqrt(cfg_.final_climb * cfg_.final_climb +
