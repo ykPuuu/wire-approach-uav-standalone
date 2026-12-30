@@ -29,6 +29,11 @@ class Perception {
   explicit Perception(Config config, ImageDetector image_detector = detect_image);
   Result update(const Frame& frame);
   void reset();
+  // Every supported wire found in the ROI of the last update(), before the prior picks one.
+  const std::vector<Wire>& candidates() const { return wires_; }
+  // Choose another target wire: a point on it and its direction. Resets confirmation. The
+  // ambiguity and confirmation checks stay in force. False (nothing changed) if not finite.
+  bool set_target(const Vec& prior_world, double prior_yaw);
 
  private:
   struct Scan { double stamp; Cloud points; };
@@ -39,6 +44,7 @@ class Perception {
   bool accumulate(const Frame& frame, const Vec& top);
   bool still_visible(const Wire& wire) const;
 
+  std::vector<Wire> wires_;  // candidates of the last update()
   std::deque<Scan> scans_;  // registered returns near the vehicle, oldest first
   double window_ = 0;       // seconds of scans_ in use, at most Config::window_s
   double active_from_ = -1; // earliest scan stamp included in merged_

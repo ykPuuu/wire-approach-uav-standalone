@@ -53,6 +53,7 @@ Config load_config(const std::string& path) {
   read("cx", c.camera.cx);
   read("cy", c.camera.cy);
   read("enable_vision", c.enable_vision);
+  read_optional("vision_bright_lines", c.vision_bright_lines);
   read("prior_yaw", c.prior_yaw);
   read("prior_lateral_gate", c.prior_lateral_gate);
   read("prior_height_gate", c.prior_height_gate);

@@ -31,6 +31,9 @@ struct Camera {
 
 struct Config {
   bool enable_vision = true;
+  // Also accept lines brighter than both sides (wet or sunlit wire, dark sky). Off keeps the
+  // original dark-line-only detector.
+  bool vision_bright_lines = false;
   Camera camera;
   Vec robot_top_body = Vec(0, 0, 0.3);
   // Optional calibrated rigid transform mapping IMU-frame points into body FLU.

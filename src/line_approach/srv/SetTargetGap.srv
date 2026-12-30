@@ -1,0 +1,7 @@
+# Change the hover gap (robot top to wire, m). Allowed at any time, including while hovering.
+# The commanded gap then moves at no more than approach/gap_rate. Invalid values are refused.
+float64 gap
+---
+bool success
+string message
+float64 target_gap          # requested gap now in force

@@ -3,9 +3,14 @@
 #include "setpoint_msg.hpp"
 #include "line_approach/ros_convert.hpp"
 #include <line_approach/ApproachStatus.h>
+#include <line_approach/LineCandidates.h>
 #include <line_approach/LineSighting.h>
+#include <line_approach/LineTarget.h>
+#include <line_approach/SelectLine.h>
+#include <line_approach/SetTargetGap.h>
 #include <std_msgs/Empty.h>
 #include <std_srvs/Trigger.h>
+#include <cmath>
 #include <map>
 
 using namespace line_approach;
@@ -45,7 +50,16 @@ ApproachConfig load(ros::NodeHandle& nh) {
       {"abort_lateral", &c.abort_lateral}, {"lost_near", &c.lost_near}, {"lost_far", &c.lost_far},
       {"max_age", &c.max_age}, {"search_timeout", &c.search_timeout},
       {"align_timeout", &c.align_timeout}, {"trim_rate", &c.trim_rate},
-      {"max_trim_xy", &c.max_trim_xy}, {"max_trim_z", &c.max_trim_z}};
+      {"max_trim_xy", &c.max_trim_xy}, {"max_trim_z", &c.max_trim_z},
+      {"jump_lateral", &c.jump_lateral}, {"jump_z", &c.jump_z}, {"jump_yaw", &c.jump_yaw},
+      {"cone_base", &c.cone_base}, {"cone_slope", &c.cone_slope},
+      {"hover_gap_tol", &c.hover_gap_tol}, {"hover_speed_tol", &c.hover_speed_tol},
+      {"start_margin", &c.start_margin}, {"final_slack", &c.final_slack},
+      {"hover_trim_boost", &c.hover_trim_boost},
+      {"fence_retreat_margin", &c.fence_retreat_margin},
+      {"max_target_gap", &c.max_target_gap}, {"gap_rate", &c.gap_rate},
+      {"kf_meas_pos", &c.kf_meas_pos}, {"kf_proc_pos", &c.kf_proc_pos},
+      {"kf_meas_yaw", &c.kf_meas_yaw}, {"kf_proc_yaw", &c.kf_proc_yaw}};
   // A misspelt safety limit must not fall back to its default unnoticed.
   XmlRpc::XmlRpcValue all;
   if (!nh.getParam("approach", all) || all.getType() != XmlRpc::XmlRpcValue::TypeStruct)
@@ -87,6 +101,14 @@ class Node {
     cmd_pub_ = nh_.advertise<PositionCommand>("cmd", 1);
     status_pub_ = nh_.advertise<ApproachStatus>("status", 10);
     reset_pub_ = nh_.advertise<std_msgs::Empty>("reset_detector", 1);
+    // Latched, so a restarted detector learns the current choice.
+    target_pub_ = nh_.advertise<LineTarget>("target", 1, true);
+    candidates_sub_ = nh_.subscribe("candidates", 1, &Node::candidates, this);
+    const Config det = load_config(nh_.param<std::string>("config", ""));
+    default_target_.foot.x = det.prior_world.x();
+    default_target_.foot.y = det.prior_world.y();
+    default_target_.foot.z = det.prior_world.z();
+    default_target_.yaw = det.prior_yaw;
     const auto hints = ros::TransportHints().tcpNoDelay();
     odom_sub_ = nh_.subscribe("odom", 2, &Node::odom, this, hints);
     sighting_sub_ = nh_.subscribe("sighting", 5, &Node::sighting, this, hints);
@@ -94,6 +116,8 @@ class Node {
     start_ = nh_.advertiseService("start", &Node::on_start, this);
     finish_ = nh_.advertiseService("finish", &Node::on_finish, this);
     abort_ = nh_.advertiseService("abort", &Node::on_abort, this);
+    gap_srv_ = nh_.advertiseService("set_target_gap", &Node::on_gap, this);
+    select_srv_ = nh_.advertiseService("select_line", &Node::on_select, this);
     timer_ = control_time::every_tick(nh_, [this](const control_time::Event& event) { tick(event); });
     ROS_INFO("[approach] ready");
   }
@@ -110,6 +134,8 @@ class Node {
       odom_time_.reset();
       sighting_time_.reset();
       sent_time_.reset();
+      candidates_.candidates.clear();
+      candidates_time_ = 0;
       start_request_ = finish_request_ = abort_request_ = false;
       start_stamp_ = last_tick_ = 0;
       ROS_WARN("[approach] clock moved backwards, explicit start required");
@@ -141,10 +167,8 @@ class Node {
   void sighting(const LineSighting& m) {
     const auto now = clock();
     const Ns stamp = m.header.stamp.toNSec();
-    // Use the monotonic callback arrival for control age.  ROS time remains a
-    // packet-ordering and maximum-lag guard, so queued old detections cannot
-    // become fresh merely because they reached this node late.
-    if (stamp <= start_stamp_ || !sighting_time_.accept_arrival(stamp, now, 1000 * ms)) return;
+    // Preserve true end-to-end sensor/processing lag so Approach::observe() enforces cfg_.max_age.
+    if (stamp <= start_stamp_ || !sighting_time_.accept(stamp, now, 1000 * ms)) return;
     Sighting s;
     s.stamp = sighting_time_.sample() * 1e-9;
     s.confirmed = m.confirmed;
@@ -164,7 +188,7 @@ class Node {
     if (!odom_time_.fresh(now, 200 * ms)) return reply(res, false, "no odometry");
     if (!pilot_.rc_ok(now)) return reply(res, false, "no RC link");
     if (pilot_.takeover(now)) return reply(res, false, "vehicle is not under automatic control");
-    if (!sighting_time_.fresh_arrival(now, 1000 * ms)) return reply(res, false, "line detector is silent");
+    if (!sighting_time_.fresh(now, 1000 * ms)) return reply(res, false, "line detector is silent");
     if (!cmd_pub_.getNumSubscribers()) return reply(res, false, "command switch is not connected");
     start_request_ = true;
     return reply(res, true, "searching");
@@ -184,6 +208,78 @@ class Node {
     return reply(res, true, "retreating");
   }
 
+  void candidates(const LineCandidates& m) {
+    const auto now = clock();
+    candidates_ = m;
+    candidates_time_ = now.control;
+  }
+
+  // Choose the target wire among the detector candidates. Only while nothing is running. The
+  // detector then uses it as the surveyed prior, so ambiguity and confirmation checks still apply.
+  bool on_select(SelectLine::Request& req, SelectLine::Response& res) {
+    const auto now = clock();
+    const auto refuse = [&](const char* text) {
+      res.success = false;
+      res.message = text;
+      ROS_WARN("[approach] line selection refused: %s", text);
+      return true;
+    };
+    if (start_request_ || phase_ != Phase::idle) return refuse("the approach has started");
+    if (req.clear) {
+      target_pub_.publish(default_target_);
+      res.success = true;
+      res.message = "back to the surveyed prior";
+      res.foot = default_target_.foot;
+      res.yaw = default_target_.yaw;
+      return true;
+    }
+    if (!std::isfinite(req.foot.x + req.foot.y + req.foot.z + req.yaw))
+      return refuse("target is not finite");
+    if (candidates_time_ == 0 || now.control < candidates_time_ ||
+        now.control - candidates_time_ > 1000 * ms)
+      return refuse("no fresh candidate list from the detector");
+    // The request must repeat a published candidate. Two candidates this close are ambiguous.
+    const LineCandidate* match = nullptr;
+    int matches = 0;
+    const double sy = std::sin(req.yaw), cy = std::cos(req.yaw);
+    for (const auto& c : candidates_.candidates) {
+      if (!std::isfinite(c.foot.x + c.foot.y + c.foot.z + c.yaw)) continue;
+      const double dx = c.foot.x - req.foot.x, dy = c.foot.y - req.foot.y;
+      const double across = -sy * dx + cy * dy;
+      if (std::abs(across) <= 0.15 && std::abs(c.foot.z - req.foot.z) <= 0.15 &&
+          std::abs(std::remainder(c.yaw - req.yaw, M_PI)) <= 0.1) {
+        match = &c;
+        ++matches;
+      }
+    }
+    if (matches == 0) return refuse("not one of the current candidates");
+    if (matches > 1) return refuse("more than one candidate matches");
+    LineTarget t;
+    t.foot = match->foot;
+    t.yaw = match->yaw;
+    target_pub_.publish(t);
+    res.success = true;
+    res.message = "target line selected";
+    res.foot = t.foot;
+    res.yaw = t.yaw;
+    return true;
+  }
+
+  bool on_gap(SetTargetGap::Request& req, SetTargetGap::Response& res) {
+    const char* why = nullptr;
+    if (valid_target_gap(cfg_, req.gap, &why)) {
+      target_gap_ = req.gap;
+      res.success = true;
+      res.message = "hover gap accepted";
+    } else {
+      res.success = false;
+      res.message = why;
+      ROS_WARN("[approach] hover gap %.3f refused: %s", req.gap, why);
+    }
+    res.target_gap = target_gap_;
+    return true;
+  }
+
   void tick(const control_time::Event&) {
     const auto now = clock();
     ApproachInput in;
@@ -194,6 +290,7 @@ class Node {
     in.vehicle = vehicle_;
     in.start = start_request_;
     in.finish = finish_request_;
+    in.target_gap = target_gap_;
     // Without an RC link the pilot cannot intervene, so leave the wire.
     in.abort = abort_request_ || !pilot_.rc_ok(now);
     // px4ctrl needs a moment to accept the first setpoints. After that it must follow them.
@@ -250,6 +347,7 @@ class Node {
       s.gap = out.gap;
       s.lateral = out.lateral;
       s.yaw_error = out.yaw_error;
+      s.target_gap = out.target_gap;
       status_pub_.publish(s);
     }
     // Hold briefly at the retreat point, then fall silent: planner or px4ctrl hover takes over.
@@ -258,6 +356,7 @@ class Node {
 
   ros::NodeHandle nh_;
   const ApproachConfig cfg_;
+  double target_gap_ = cfg_.target_gap;  // requested hover gap, set by set_target_gap
   bool allow_odom_imu_ = false, odom_is_imu_ = false;
   Approach control_;
   Pilot pilot_;
@@ -273,9 +372,12 @@ class Node {
   double started_ = 0, entered_ = 0;
   bool start_request_ = false, finish_request_ = false, abort_request_ = false, clock_aborted_ = false;
   unsigned ticks_ = 0;
-  ros::Publisher cmd_pub_, status_pub_, reset_pub_;
-  ros::Subscriber odom_sub_, sighting_sub_, sent_sub_;
-  ros::ServiceServer start_, finish_, abort_;
+  LineCandidates candidates_;
+  Ns candidates_time_ = 0;
+  LineTarget default_target_;
+  ros::Publisher cmd_pub_, status_pub_, reset_pub_, target_pub_;
+  ros::Subscriber odom_sub_, sighting_sub_, sent_sub_, candidates_sub_;
+  ros::ServiceServer start_, finish_, abort_, gap_srv_, select_srv_;
   control_time::Timer timer_;
 };
 }  // namespace

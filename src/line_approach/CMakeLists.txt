@@ -15,7 +15,9 @@ find_package(Threads REQUIRED)
 if(LINE_WITH_ROSBAG)
   find_package(catkin REQUIRED COMPONENTS roscpp rosbag std_msgs std_srvs geometry_msgs nav_msgs
                sensor_msgs mavros_msgs quadrotor_msgs message_generation)
-  add_message_files(FILES LineSighting.msg ApproachStatus.msg)
+  add_message_files(FILES LineSighting.msg ApproachStatus.msg LineCandidate.msg LineCandidates.msg
+                     LineTarget.msg)
+  add_service_files(FILES SetTargetGap.srv SelectLine.srv)
   generate_messages(DEPENDENCIES std_msgs geometry_msgs)
   catkin_package(INCLUDE_DIRS include LIBRARIES line_perception line_approach_core
                  CATKIN_DEPENDS roscpp rosbag std_msgs std_srvs geometry_msgs nav_msgs

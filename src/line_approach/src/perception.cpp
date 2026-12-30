@@ -74,6 +74,15 @@ void Perception::reset() {
   active_from_ = -1;
 }
 
+bool Perception::set_target(const Vec& prior_world, double prior_yaw) {
+  if (!prior_world.allFinite() || !std::isfinite(prior_yaw)) return false;
+  cfg_.prior_world = prior_world;
+  cfg_.prior_yaw = prior_yaw;
+  reset();
+  wires_.clear();
+  return true;
+}
+
 bool Perception::accumulate(const Frame& f, const Vec& top) {
   Scan scan{f.stamp, {}};
   while (!scans_.empty() && scans_.front().stamp < f.stamp - cfg_.window_s) {
@@ -188,6 +197,7 @@ bool Perception::still_visible(const Wire& w) const {
 
 Result Perception::update(const Frame& f) {
   Result out;
+  wires_.clear();
   const auto reject = [&](Status status) {
     out.status = status;
     hits_ = 0;
@@ -227,6 +237,7 @@ Result Perception::update(const Frame& f) {
       : extract_wires(f.points_world, top, cfg_);
   out.lidar_ms = std::chrono::duration<double, std::milli>(Clock::now() - start_lidar).count();
   out.candidates = wires.size();
+  wires_ = wires;
 
   // The prior is a coarse surveyed point in this local span, not a class label.
   // Never promote another line merely because it is closer to the aircraft.

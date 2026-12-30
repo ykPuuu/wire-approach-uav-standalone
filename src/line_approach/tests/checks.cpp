@@ -380,6 +380,55 @@ void run() {
           (!raw_v.found || std::abs(raw_v.lateral - y_true) > std::abs(corr_v.lateral - y_true)),
           "camera distortion coefficients undistort wire observations");
   }
+
+  // Target selection: candidates are listed, and a chosen wire becomes the prior.
+  {
+    c = Config();
+    c.enable_vision = false;
+    p = Perception(c);
+    f = sample();
+    f.points_world.clear();
+    f.stamp = 0;
+    line(f, -1.2, 4);
+    line(f, 1.2, 4);
+    next(); next();
+    check(next().status == Status::no_target && p.candidates().size() == 2,
+          "two wires outside the prior gate are listed as candidates");
+    const Wire chosen = p.candidates()[0].foot_world.y() > 0 ? p.candidates()[0] : p.candidates()[1];
+    check(p.set_target(chosen.foot_world, chosen.yaw) && !p.set_target(Vec(nan_value, 0, 4), 0),
+          "set_target accepts a finite wire and refuses NaN");
+    next(); next();
+    const auto sel = next();
+    check(sel.status == Status::confirmed && std::abs(sel.lateral - 1.2) < 0.01,
+          "the selected wire is confirmed after the usual frames");
+  }
+
+  // A bright line on a dark background is found only when vision_bright_lines is set.
+  {
+    Config bc;
+    Frame bf = sample();
+    bf.bgr = cv::Mat(480, 640, CV_8UC3, cv::Scalar(60, 60, 60));
+    const int u = cvRound(319.5 + 450 * 0.15 / 1.8);
+    cv::line(bf.bgr, {u, 0}, {u, 479}, cv::Scalar(235, 235, 235), 4);
+    Wire w{};
+    w.foot_world = Vec(0, 0.15, 4);
+    w.yaw = 0;
+    const auto off = detect_image(bf, w, bc);
+    bc.vision_bright_lines = true;
+    const auto on = detect_image(bf, w, bc);
+    check(!off.found && on.found && std::abs(on.lateral - 0.15) < 0.01,
+          "bright wire is detected only when vision_bright_lines is on");
+    check(detect_image(sample(), w, bc).found, "dark wire is still detected with bright lines enabled");
+
+    // Dark wire immediately next to a wider bright glare strip must not merge runs or shift center.
+    Frame glare = sample();
+    glare.bgr = cv::Mat(480, 640, CV_8UC3, cv::Scalar(150, 150, 150));
+    cv::line(glare.bgr, {u, 0}, {u, 479}, cv::Scalar(40, 40, 40), 4);
+    cv::line(glare.bgr, {u + 6, 0}, {u + 6, 479}, cv::Scalar(245, 245, 245), 8);
+    const auto gv = detect_image(glare, w, bc);
+    check(gv.found && std::abs(gv.lateral - 0.15) < 0.005,
+          "adjacent bright glare does not merge with or shift dark wire");
+  }
 }
 }  // namespace
 

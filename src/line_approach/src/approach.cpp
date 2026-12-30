@@ -11,6 +11,7 @@ using V2 = Eigen::Vector2d;
 constexpr double kPi = 3.14159265358979323846;
 
 double wrap(double a) { return std::remainder(a, 2 * kPi); }
+double sq(double x) { return x * x; }
 V3 axis(double yaw) { return V3(std::cos(yaw), std::sin(yaw), 0); }
 V3 side(double yaw) { return V3(-std::sin(yaw), std::cos(yaw), 0); }
 
@@ -40,6 +41,20 @@ void glide(double& p, double& v, double& a, double target, double v_max, double 
   glide<V1>(p1, v1, a1, V1(target), v_max, a_max, dt);
   p = p1[0]; v = v1[0]; a = a1[0];
 }
+
+// Variance a scalar random-walk filter settles at when measured every dt seconds.
+double steady_variance(double q, double r, double dt = 0.1) {
+  const double a = q * dt;
+  return 0.5 * (-a + std::sqrt(a * a + 4 * a * r));
+}
+
+// One Kalman step for a random-walk state: grow the variance, return the gain, shrink it.
+double kalman_gain(double& var, double q, double r, double dt) {
+  var += q * dt;
+  const double k = var / (var + r);
+  var *= 1 - k;
+  return k;
+}
 }  // namespace
 
 const char* name(Phase p) {
@@ -54,18 +69,39 @@ const char* name(Reason r) {
   return names[int(r)];
 }
 
-Approach::Approach(const ApproachConfig& c) : cfg_(c) {
+bool valid_target_gap(const ApproachConfig& c, double gap, const char** why) {
+  const char* reason = nullptr;
+  if (!std::isfinite(gap)) reason = "gap is not a finite number";
+  else if (gap <= c.min_gap + c.gap_margin + c.max_trim_z + c.hover_gap_tol)
+    reason = "gap is too close to the minimum gap";
+  else if (gap > c.max_target_gap) reason = "gap is above max_target_gap";
+  if (why) *why = reason;
+  return !reason;
+}
+
+Approach::Approach(const ApproachConfig& c) : cfg_(c), gap_goal_(c.target_gap), gap_cmd_(c.target_gap) {
   for (double x : {c.target_gap, c.min_gap, c.max_climb, c.final_climb, c.final_zone, c.max_far,
                    c.max_near, c.max_accel_xy, c.max_accel_z, c.max_yaw_rate, c.max_yaw_accel,
                    c.align_lateral, c.align_yaw, c.align_hold, c.abort_lateral, c.lost_near,
-                   c.lost_far, c.max_age, c.search_timeout, c.align_timeout})
+                   c.lost_far, c.max_age, c.search_timeout, c.align_timeout, c.jump_lateral, c.jump_z, c.jump_yaw,
+                   c.hover_gap_tol, c.hover_speed_tol, c.hover_trim_boost, c.max_target_gap, c.gap_rate,
+                   c.kf_meas_pos, c.kf_proc_pos, c.kf_meas_yaw, c.kf_proc_yaw})
     if (!std::isfinite(x) || x <= 0) throw std::invalid_argument("invalid approach limit");
-  if (!(c.gap_margin >= 0) || !(c.trim_rate >= 0) || !(c.max_trim_xy >= 0) || !(c.max_trim_z >= 0) ||
-      c.min_gap + c.gap_margin + c.max_trim_z >= c.target_gap || !c.robot_top_body.allFinite())
-    throw std::invalid_argument("target gap leaves no room above the minimum gap");
+  if (!(c.cone_base >= 0) || !(c.cone_slope >= 0) || !(c.start_margin >= 0) ||
+      !(c.final_slack >= 0) || !(c.fence_retreat_margin >= 0) || !(c.gap_margin >= 0) || !(c.trim_rate >= 0) || !(c.max_trim_xy >= 0) || !(c.max_trim_z >= 0) ||
+      !c.robot_top_body.allFinite())
+    throw std::invalid_argument("invalid approach margin or robot top offset");
+  const char* gap_err = nullptr;
+  if (!valid_target_gap(c, c.target_gap, &gap_err))
+    throw std::invalid_argument(gap_err);
   if (!c.fence_point.allFinite() || std::abs(c.fence_normal.norm() - 1) > 1e-6 ||
       std::abs(c.fence_normal.z()) > 1e-6)
     throw std::invalid_argument("a vertical fence with a unit normal is required");
+}
+
+V3 Approach::top_offset(double yaw) const {
+  return cfg_.robot_top_body.x() * axis(yaw) + cfg_.robot_top_body.y() * side(yaw) +
+         cfg_.robot_top_body.z() * V3::UnitZ();
 }
 
 void Approach::go(Phase phase, double now) {
@@ -79,7 +115,7 @@ void Approach::retreat(Reason reason, double now) {
   const V2 v = sp_.v.head<2>();
   hold_.head<2>() = sp_.p.head<2>() + v * v.norm() / cfg_.max_accel_xy;
   // Keep every retreat inside the fence; on a fence violation pull back by a clear margin.
-  const double min_clearance = reason == Reason::fence ? 0.5 : 0.0;
+  const double min_clearance = reason == Reason::fence ? cfg_.fence_retreat_margin : 0.0;
   const double clearance = cfg_.fence_normal.head<2>().dot(
       hold_.head<2>() - cfg_.fence_point.head<2>());
   if (clearance < min_clearance)
@@ -102,17 +138,27 @@ void Approach::observe(const Sighting& s, double now) {
   if (!line_) {
     // Of the two directions along the wire, keep the one closer to the current heading.
     const double yaw = sp_.yaw + std::remainder(s.yaw - sp_.yaw, kPi);
-    line_ = Line{s.foot, yaw, s.foot.z()};
+    line_ = Line{s.foot, yaw, s.foot.z(), s.stamp,
+                 steady_variance(sq(cfg_.kf_proc_pos), sq(cfg_.kf_meas_pos)),
+                 steady_variance(sq(cfg_.kf_proc_pos), sq(cfg_.kf_meas_pos)),
+                 steady_variance(sq(cfg_.kf_proc_yaw), sq(cfg_.kf_meas_yaw))};
   } else {
     const double turn = std::remainder(s.yaw - line_->yaw, kPi);
     const V3 d = s.foot - line_->point;
     // A sudden move is a different wire or a localisation jump. Treat it as not seen.
-    if (std::abs(side(line_->yaw).dot(d)) > 0.25 || std::abs(d.z()) > 0.25 ||
-        std::abs(turn) > 0.15) return;
-    constexpr double gain = 0.3;
+    if (std::abs(side(line_->yaw).dot(d)) > cfg_.jump_lateral || std::abs(d.z()) > cfg_.jump_z ||
+        std::abs(turn) > cfg_.jump_yaw) return;
+    // The position along the wire follows the sighting. Sideways offset, height and yaw are
+    // filtered. A long gap between sightings raises the variance, hence the gain.
+    const double dt = std::clamp(s.stamp - line_->stamp, 0.0, 1.0);
     const V3 along = axis(line_->yaw) * axis(line_->yaw).dot(d);
-    line_->point += along + gain * (d - along);
-    line_->yaw = wrap(line_->yaw + gain * turn);
+    const V3 across = side(line_->yaw);
+    const double k_side = kalman_gain(line_->var_side, sq(cfg_.kf_proc_pos), sq(cfg_.kf_meas_pos), dt);
+    const double k_z = kalman_gain(line_->var_z, sq(cfg_.kf_proc_pos), sq(cfg_.kf_meas_pos), dt);
+    const double k_yaw = kalman_gain(line_->var_yaw, sq(cfg_.kf_proc_yaw), sq(cfg_.kf_meas_yaw), dt);
+    line_->point += along + across * (k_side * across.dot(d)) + V3(0, 0, k_z * d.z());
+    line_->yaw = wrap(line_->yaw + k_yaw * turn);
+    line_->stamp = s.stamp;
     line_->floor = std::min(line_->point.z(), s.foot.z());
   }
   seen_ = now;  // time without a usable result, so latency alone never counts as a loss
@@ -125,6 +171,7 @@ ApproachOutput Approach::update(const ApproachInput& in) {
   last_start_ = in.start;
   const auto report = [&] {
     out.phase = phase_;
+    out.target_gap = gap_cmd_;
     out.reason = reason_;
     out.active = phase_ != Phase::idle;
     out.setpoint = sp_;
@@ -144,6 +191,12 @@ ApproachOutput Approach::update(const ApproachInput& in) {
   const bool vehicle_ok = in.odometry_ok && in.vehicle.p.allFinite() &&
                           in.vehicle.v.allFinite() && in.vehicle.R.isUnitary(1e-3);
   if (!vehicle_ok) return phase_ == Phase::idle ? report() : stop(Reason::odometry);
+
+  // Hover height: accept a valid request, then slide the commanded gap towards it. Nothing here
+  // touches the gap, fence, ceiling or retreat checks, which always use the measured geometry.
+  if (std::isfinite(in.target_gap) && valid_target_gap(cfg_, in.target_gap)) gap_goal_ = in.target_gap;
+  if (phase_ == Phase::idle) gap_cmd_ = gap_goal_;
+  else gap_cmd_ += std::clamp(gap_goal_ - gap_cmd_, -cfg_.gap_rate * dt, cfg_.gap_rate * dt);
 
   const V3& fence = cfg_.fence_normal;
   if (phase_ == Phase::idle) {
@@ -167,12 +220,11 @@ ApproachOutput Approach::update(const ApproachInput& in) {
   }
   if (in.sighting && phase_ != Phase::retreat && phase_ != Phase::done) observe(*in.sighting, now);
 
-  const V3 top = in.vehicle.p + in.vehicle.R * cfg_.robot_top_body;
-  // All clearance calculations use the calibrated top point in world
-  // coordinates.  This remains correct while the aircraft is rolled or
-  // pitched, unlike subtracting robot_top_body.z() alone.
   const V3 top_offset_world = in.vehicle.R * cfg_.robot_top_body;
-  const double top_z_offset = top_offset_world.z();
+  const V3 top = in.vehicle.p + top_offset_world;
+  // Never relax the hard ceiling when tilted (or leveling out would eat into min_gap),
+  // while still tightening it if an off-center robot top tilts higher than level.
+  const double safe_top_z = std::max(cfg_.robot_top_body.z(), top_offset_world.z());
   const double heading = std::atan2(in.vehicle.R(1, 0), in.vehicle.R(0, 0));
   if (line_) {
     out.gap = line_->point.z() - top.z();
@@ -195,12 +247,12 @@ ApproachOutput Approach::update(const ApproachInput& in) {
     else if (std::abs(out.lateral) > cfg_.abort_lateral) retreat(Reason::lateral, now);
     else if (line_->floor - top.z() < cfg_.min_gap + cfg_.gap_margin) retreat(Reason::gap, now);
     else if (phase_ == Phase::hover && in.finish) retreat(Reason::finished, now);
-    else if (phase_ == Phase::ascend && std::abs(out.gap - cfg_.target_gap) < 0.05 &&
-             std::abs(sp_.v.z()) < 0.02) go(Phase::hover, now);
+    else if (phase_ == Phase::ascend && std::abs(out.gap - gap_cmd_) < cfg_.hover_gap_tol &&
+             std::abs(sp_.v.z()) < cfg_.hover_speed_tol) go(Phase::hover, now);
   } else if (phase_ == Phase::search) {
     if (line_ && sightings_ >= 3 && unseen < cfg_.lost_near) {
       // Starting level with or above the hover height means the survey or map is wrong.
-      if (out.gap < cfg_.target_gap + 0.2) retreat(Reason::refused, now);
+      if (out.gap < std::max(gap_cmd_, gap_goal_) + cfg_.start_margin) retreat(Reason::refused, now);
       else {
         hold_ = sp_.p;  // station along the wire
         go(Phase::align, now);
@@ -234,12 +286,16 @@ ApproachOutput Approach::update(const ApproachInput& in) {
   double yaw_target = sp_.yaw, climb = cfg_.max_climb, travel = cfg_.max_near;
   double ceiling = std::numeric_limits<double>::infinity();
   if (line_)
-    ceiling = line_->floor - cfg_.min_gap - cfg_.gap_margin - top_z_offset;
+    ceiling = line_->floor - cfg_.min_gap - cfg_.gap_margin - safe_top_z;
   if (guided) {
-    const V3 offset = sp_.p + top_offset_world - trim_ - top;
+    // Use the level yaw-only offset for feedforward centre/height so dynamic roll/pitch
+    // accelerations do not create non-minimum-phase feedback on an elevated robot top;
+    // trim_ smoothly absorbs any sustained wind tilt so top still settles with zero error.
+    const V3 level_top = top_offset(sp_.yaw);
+    const V3 offset = sp_.p + level_top - trim_ - top;
     // At hover the horizontal tracking offset is dominated by disturbances.
     // Follow a changing crosswind faster, without increasing the vertical gain.
-    const double xy_rate = phase_ == Phase::hover ? 4.0 * cfg_.trim_rate : cfg_.trim_rate;
+    const double xy_rate = phase_ == Phase::hover ? cfg_.hover_trim_boost * cfg_.trim_rate : cfg_.trim_rate;
     trim_.head<2>() += std::min(1.0, xy_rate * dt) * offset.head<2>();
     trim_.z() += cfg_.trim_rate * dt * offset.z();
     if (trim_.head<2>().norm() > cfg_.max_trim_xy)
@@ -247,22 +303,22 @@ ApproachOutput Approach::update(const ApproachInput& in) {
     trim_.z() = std::clamp(trim_.z(), -cfg_.max_trim_z, cfg_.max_trim_z);
     const V3 u = axis(line_->yaw);
     const V3 above = line_->point + u * u.dot(hold_ - line_->point);
-    const V3 centre = above - top_offset_world;
+    const V3 centre = above - level_top;
     target.head<2>() = centre.head<2>() + trim_.head<2>();
     yaw_target = line_->yaw;
     if (phase_ == Phase::align) {
       travel = cfg_.max_far;
       target.z() = start_z_ + trim_.z();
     } else {
-      target.z() = line_->point.z() - cfg_.target_gap - top_z_offset + trim_.z();
+      target.z() = line_->point.z() - gap_cmd_ - level_top.z() + trim_.z();
       // Slow to final_climb before the last metre begins, with room for estimate error and lag.
-      const double left = target.z() - sp_.p.z() - cfg_.final_zone - 0.18;
+      const double left = target.z() - sp_.p.z() - cfg_.final_zone - cfg_.final_slack;
       climb = left > 0 ? std::min(cfg_.max_climb, std::sqrt(cfg_.final_climb * cfg_.final_climb +
                                                           cfg_.max_accel_z * left))
                        : cfg_.final_climb;
       // Approach cone: stop climbing, not abort, while the offset exceeds what the height allows.
       const double cone = std::min(cfg_.abort_lateral,
-                                   0.08 + 0.08 * std::max(0.0, out.gap - cfg_.target_gap));
+                                   cfg_.cone_base + cfg_.cone_slope * std::max(0.0, out.gap - gap_cmd_));
       if (phase_ == Phase::ascend && (std::abs(out.lateral) > cone || blocked_))
         target.z() = std::min(target.z(), sp_.p.z());
     }
