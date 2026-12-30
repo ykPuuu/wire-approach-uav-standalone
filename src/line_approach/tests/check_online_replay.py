@@ -22,13 +22,15 @@ while time.monotonic() < deadline and not sub.get_num_connections():
 with rosbag.Bag(bag) as recording:
     messages = list(recording.read_messages(topics=["/ekf/ekf_odom", "/laserMapping/cloud_registered_body",
                                                     "/camera/color/image_raw"]))
-clock = rospy.Publisher("/clock", Clock, queue_size=100)
+clock = rospy.Publisher("/clock", Clock, queue_size=100, latch=True)
 publishers = {}
 for topic, m, _ in messages:
     if topic not in publishers:
         publishers[topic] = rospy.Publisher(topic, type(m), queue_size=100)
-while time.monotonic() < deadline and not all(
-        p.get_num_connections() for p in [clock, *publishers.values()]):
+# /check itself subscribes to /clock under /use_sim_time, so wait for /line_detector as well.
+while time.monotonic() < deadline and (
+        clock.get_num_connections() < 2 or
+        not all(p.get_num_connections() for p in publishers.values())):
     time.sleep(0.05)
 previous = messages[0][2]
 clock.publish(Clock(previous))

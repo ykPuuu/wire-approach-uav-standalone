@@ -110,6 +110,35 @@ int main() {
     check(!b.out.active && b.out.reason == Reason::refused, "start outside the fence");
   }
   {
+    // Regression I: when wind pushes the vehicle across the fence near the boundary,
+    // retreat must actively pull the setpoint back into the safe field side, not sit at the fence edge.
+    auto fc = config();
+    fc.fence_point = V3(0, -0.05, 0);  // fence just 5 cm to the track (-Y) side of the wire
+    Approach ctrl(fc);
+    ApproachInput in;
+    in.odometry_ok = true;
+    in.vehicle.p = in.reference.p = V3(0, 0.0, 1.7);
+    ApproachOutput out;
+    auto step = [&] {
+      in.stamp += 0.01;
+      in.start = true;
+      Sighting s;
+      s.stamp = in.stamp;
+      s.confirmed = true;
+      s.foot = V3(in.vehicle.p.x(), 0.0, 5.0);
+      in.sighting = s;
+      out = ctrl.update(in);
+      if (out.active) in.vehicle.p = out.setpoint.p, in.vehicle.v = out.setpoint.v;
+    };
+    for (int i = 0; i < 5000 && out.phase != Phase::ascend; ++i) step();
+    in.vehicle.p.y() = -0.15;  // blown 10 cm across the fence toward the track
+    step();
+    check(out.phase == Phase::retreat && out.reason == Reason::fence, "fence violation triggers retreat");
+    for (int i = 0; i < 5000 && out.phase != Phase::done; ++i) step();
+    check(out.setpoint.p.y() - fc.fence_point.y() >= 0.45,
+          "fence retreat pulls setpoint at least 0.45 m inside the safe field side");
+  }
+  {
     Bench b;
     b.until(Phase::hover);
     b.in.vehicle.p.x() = std::nan("");
