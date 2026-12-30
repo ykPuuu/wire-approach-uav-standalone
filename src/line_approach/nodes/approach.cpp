@@ -45,7 +45,13 @@ ApproachConfig load(ros::NodeHandle& nh) {
       {"abort_lateral", &c.abort_lateral}, {"lost_near", &c.lost_near}, {"lost_far", &c.lost_far},
       {"max_age", &c.max_age}, {"search_timeout", &c.search_timeout},
       {"align_timeout", &c.align_timeout}, {"trim_rate", &c.trim_rate},
-      {"max_trim_xy", &c.max_trim_xy}, {"max_trim_z", &c.max_trim_z}};
+      {"max_trim_xy", &c.max_trim_xy}, {"max_trim_z", &c.max_trim_z},
+      {"jump_lateral", &c.jump_lateral}, {"jump_z", &c.jump_z}, {"jump_yaw", &c.jump_yaw},
+      {"cone_base", &c.cone_base}, {"cone_slope", &c.cone_slope},
+      {"hover_gap_tol", &c.hover_gap_tol}, {"hover_speed_tol", &c.hover_speed_tol},
+      {"start_margin", &c.start_margin}, {"final_slack", &c.final_slack},
+      {"hover_trim_boost", &c.hover_trim_boost},
+      {"fence_retreat_margin", &c.fence_retreat_margin}};
   // A misspelt safety limit must not fall back to its default unnoticed.
   XmlRpc::XmlRpcValue all;
   if (!nh.getParam("approach", all) || all.getType() != XmlRpc::XmlRpcValue::TypeStruct)

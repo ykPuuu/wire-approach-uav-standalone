@@ -24,6 +24,18 @@ align_timeout: 60.0
 trim_rate: 0.3
 max_trim_xy: 0.20
 max_trim_z: 0.12
+# Former hard-coded thresholds. The values below are the old behaviour.
+jump_lateral: 0.25     # m, a sighting further sideways than this is treated as not seen
+jump_z: 0.25           # m
+jump_yaw: 0.15         # rad
+cone_base: 0.08        # m, ascent stops while lateral offset exceeds cone_base + cone_slope * (gap - target_gap)
+cone_slope: 0.08
+hover_gap_tol: 0.05    # m, ascend -> hover
+hover_speed_tol: 0.02  # m/s
+start_margin: 0.2      # m, start is refused unless gap >= target_gap + start_margin
+final_slack: 0.18      # m
+hover_trim_boost: 4.0
+fence_retreat_margin: 0.5  # m
 # Survey these on site in the faster-lio map frame, then uncomment. The normal is a
 # horizontal unit vector pointing AWAY from the track. There is deliberately no default.
 # fence_point: [0.0, 0.0, 0.0]

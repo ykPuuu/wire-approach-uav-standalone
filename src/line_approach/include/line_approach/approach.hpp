@@ -46,6 +46,14 @@ struct ApproachConfig {
   double max_age = 0.3;           // older sightings are discarded on arrival
   double search_timeout = 20, align_timeout = 60;
   double trim_rate = 0.3, max_trim_xy = 0.20, max_trim_z = 0.12;
+  // Thresholds that used to be literals in approach.cpp. Defaults reproduce the old behaviour.
+  double jump_lateral = 0.25, jump_z = 0.25, jump_yaw = 0.15;  // sighting jump rejection
+  double cone_base = 0.08, cone_slope = 0.08;     // ascend cone: base + slope * (gap - target_gap)
+  double hover_gap_tol = 0.05, hover_speed_tol = 0.02;  // ascend -> hover
+  double start_margin = 0.2;       // start is refused unless gap >= target_gap + start_margin
+  double final_slack = 0.18;       // extra distance before the slow final climb begins
+  double hover_trim_boost = 4.0;   // horizontal trim rate multiplier while hovering
+  double fence_retreat_margin = 0.5;  // a fence retreat ends this far inside the fence
   // Vertical plane bounding the permitted side. The normal points into the permitted side.
   // It has no default: the controller refuses to be built without one.
   Eigen::Vector3d fence_point = Eigen::Vector3d::Zero(), fence_normal = Eigen::Vector3d::Zero();
