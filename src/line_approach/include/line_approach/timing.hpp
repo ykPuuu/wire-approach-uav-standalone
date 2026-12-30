@@ -39,24 +39,9 @@ class Stream {
     sample_ = arrival_ - std::max<Ns>(0, now.ros - stamp);
     return true;
   }
-  // Some messages are stamped by a different clock domain than the watchdog
-  // clock.  Keep the stamp for ordering, but age the sample from its actual
-  // callback arrival.  This prevents a paused or offset /clock from making a
-  // detector result look newer than it is to the controller.
-  bool accept_arrival(Ns stamp, Now now, Ns limit) {
-    if (stamp <= 0 || stamp <= stamp_ || now.control <= 0 ||
-        (arrival_ > 0 && now.control < arrival_) ||
-        (now.ros > 0 && (stamp > now.ros + lead_ || now.ros - stamp >= limit))) return false;
-    stamp_ = stamp;
-    arrival_ = sample_ = now.control;
-    return true;
-  }
   bool fresh(Now now, Ns limit) const {
     return stamp_ > 0 && now.control >= arrival_ && now.control - sample_ < limit &&
            now.ros >= stamp_ - lead_ && now.ros - stamp_ < limit;
-  }
-  bool fresh_arrival(Now now, Ns limit) const {
-    return stamp_ > 0 && now.control >= arrival_ && now.control - arrival_ < limit;
   }
   Ns stamp() const { return stamp_; }
   Ns sample() const { return sample_; }

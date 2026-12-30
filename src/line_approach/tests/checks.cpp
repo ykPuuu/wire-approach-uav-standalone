@@ -419,6 +419,15 @@ void run() {
     check(!off.found && on.found && std::abs(on.lateral - 0.15) < 0.01,
           "bright wire is detected only when vision_bright_lines is on");
     check(detect_image(sample(), w, bc).found, "dark wire is still detected with bright lines enabled");
+
+    // Dark wire immediately next to a wider bright glare strip must not merge runs or shift center.
+    Frame glare = sample();
+    glare.bgr = cv::Mat(480, 640, CV_8UC3, cv::Scalar(150, 150, 150));
+    cv::line(glare.bgr, {u, 0}, {u, 479}, cv::Scalar(40, 40, 40), 4);
+    cv::line(glare.bgr, {u + 6, 0}, {u + 6, 479}, cv::Scalar(245, 245, 245), 8);
+    const auto gv = detect_image(glare, w, bc);
+    check(gv.found && std::abs(gv.lateral - 0.15) < 0.005,
+          "adjacent bright glare does not merge with or shift dark wire");
   }
 }
 }  // namespace

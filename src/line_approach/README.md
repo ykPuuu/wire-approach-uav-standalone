@@ -72,7 +72,7 @@ exe="$work/devel/lib/line_approach/line_eval"
 | --- | --- |
 | `--cloud` | 默认 `/laserMapping/cloud_registered_body`，`sensor_msgs/PointCloud2`，浮点 XYZ，帧名 `imu`。须先核实 IMU 和机体系旋转、平移均为单位变换，再加 `--imu-is-body`，否则拒绝读取。也接受 `world` 帧点云，但 `/laserMapping/cloud_registered` 默认经过 0.5 m 体素降采样，不适合找线。不直接解码原始 Livox CustomMsg。 |
 | `--odom` | 默认 `/ekf/ekf_odom`，`nav_msgs/Odometry`，父帧 `world`。空子帧须由使用者确认代表机体，支持 `body`、`base_link` 及显式确认的 `imu`。 |
-| `--image` | 默认 `/camera/image_raw`。输入应已校正为针孔图像，BGR8 或 RGB8，分辨率与 YAML 一致。库不去畸变。若原图有畸变，请提供经校正的话题及对应内参。 |
+| `--image` | 默认 `/camera/image_raw`。支持 `BGR8` 或 `RGB8`，分辨率须与 YAML 一致；可在 YAML 中配置 Brown-Conrady 畸变参数 `distortion`（`[k1, k2, p1, p2, k3]`）由库自动去畸变，或直接输入已去畸变的针孔图像。 |
 | 纯雷达基线 | 显式加 `--lidar-only`，或在 YAML 中设 `enable_vision: false`。启用视觉时，雷达测得的竖直间隙小于 2 m 才进行视觉核验，缺图或不一致时拒绝输出位置。 |
 
 程序按各话题的消息头时间戳取最近邻，默认最大偏差 50 ms。云时间须严格递增，里程计和图像时间不可倒退。无有效里程计时跳过该云并统计数量。未做运动补偿或 TF 自动推断。只有原始点云的旧录包需要先离线生成去畸变点云与位姿。无标注录包仅输出估计量和耗时，不能报告识别率。
@@ -87,6 +87,6 @@ exe="$work/devel/lib/line_approach/line_eval"
 
 ## English summary
 
-C++17 wire extraction, relative localization and approach control for a de-energized test fixture. Sparse registered scans are accumulated over up to 5 s before fitting. A surveyed span prior is required. The shared library has no ROS dependency. The Noetic reader processes registered XYZ clouds, odometry and rectified color frames without a ROS master. Only confirmed rows contain a pose. On a sparse synthetic Mid-360 model, recall is 95.3-98.6 % at 1-4 m and 90.0 % at 5 m, below the 95 % target. This does not establish field performance. The approach controller passes 21 simulated scenarios with 20 seeds each, and 6 scenarios with the real detector in the loop. Three ROS1 nodes run the detector, the controller and the command switch in front of the unmodified px4ctrl node, tested against a simulated vehicle and a synthetic bag only. It has not been connected to PX4 or a vehicle. Limits are listed in the [approach report](docs/approach.md) and the [node report](docs/nodes.md).
+C++17 wire extraction, relative localization and approach control for a de-energized test fixture. Sparse registered scans are accumulated over up to 5 s before fitting. A surveyed span prior is required. The shared library has no ROS dependency. The Noetic reader processes registered XYZ clouds, odometry and color frames (with optional Brown-Conrady undistortion) without a ROS master. Only confirmed rows contain a pose. On a sparse synthetic Mid-360 model, recall is 95.3-98.6 % at 1-4 m and 90.0 % at 5 m, below the 95 % target. This does not establish field performance. The approach controller passes 21 simulated scenarios with 20 seeds each, and 6 scenarios with the real detector in the loop. Three ROS1 nodes run the detector, the controller and the command switch in front of the unmodified px4ctrl node, tested against a simulated vehicle and a synthetic bag only. It has not been connected to PX4 or a vehicle. Limits are listed in the [approach report](docs/approach.md) and the [node report](docs/nodes.md).
 
 本包按仓库 [GPL-3.0](../../LICENSE) 发布。代码与文档由 AI 辅助编写。

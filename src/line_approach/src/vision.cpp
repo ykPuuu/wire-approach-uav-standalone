@@ -171,15 +171,21 @@ Vision detect_image(const Frame& frame, const Wire& lidar, const Config& cfg) {
       const int rgt = std::min(grey[i + radius], grey[i + radius / 2]);
       return grey[i] - std::max(l, rgt) > 24;
     };
-    const auto marked = [&](int i) { return dark(i) || (cfg.vision_bright_lines && bright(i)); };
     const auto start = samples.size();
     for (int i = radius; i < length - radius;) {
-      if (!marked(i)) {
+      const bool is_dark = dark(i);
+      const bool is_bright = !is_dark && cfg.vision_bright_lines && bright(i);
+      if (!is_dark && !is_bright) {
         ++i;
         continue;
       }
+      // Keep dark and bright runs separate so an adjacent glare edge never shifts a dark wire.
       const int first = i;
-      while (i < length - radius && marked(i)) ++i;
+      if (is_dark) {
+        while (i < length - radius && dark(i)) ++i;
+      } else {
+        while (i < length - radius && bright(i)) ++i;
+      }
       if (i - first > radius) continue;
       const double mid = 0.5 * (first + i - 1);
       const double u = rows ? mid : r, v = rows ? r : mid;

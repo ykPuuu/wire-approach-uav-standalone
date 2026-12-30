@@ -103,6 +103,7 @@ class Approach {
   void observe(const Sighting& s, double now);
   void go(Phase phase, double now);
   void retreat(Reason reason, double now);
+  Eigen::Vector3d top_offset(double yaw) const;
 
   ApproachConfig cfg_;
   Phase phase_ = Phase::idle;

@@ -134,6 +134,8 @@ class Node {
       odom_time_.reset();
       sighting_time_.reset();
       sent_time_.reset();
+      candidates_.candidates.clear();
+      candidates_time_ = 0;
       start_request_ = finish_request_ = abort_request_ = false;
       start_stamp_ = last_tick_ = 0;
       ROS_WARN("[approach] clock moved backwards, explicit start required");
@@ -165,10 +167,8 @@ class Node {
   void sighting(const LineSighting& m) {
     const auto now = clock();
     const Ns stamp = m.header.stamp.toNSec();
-    // Use the monotonic callback arrival for control age.  ROS time remains a
-    // packet-ordering and maximum-lag guard, so queued old detections cannot
-    // become fresh merely because they reached this node late.
-    if (stamp <= start_stamp_ || !sighting_time_.accept_arrival(stamp, now, 1000 * ms)) return;
+    // Preserve true end-to-end sensor/processing lag so Approach::observe() enforces cfg_.max_age.
+    if (stamp <= start_stamp_ || !sighting_time_.accept(stamp, now, 1000 * ms)) return;
     Sighting s;
     s.stamp = sighting_time_.sample() * 1e-9;
     s.confirmed = m.confirmed;
@@ -188,7 +188,7 @@ class Node {
     if (!odom_time_.fresh(now, 200 * ms)) return reply(res, false, "no odometry");
     if (!pilot_.rc_ok(now)) return reply(res, false, "no RC link");
     if (pilot_.takeover(now)) return reply(res, false, "vehicle is not under automatic control");
-    if (!sighting_time_.fresh_arrival(now, 1000 * ms)) return reply(res, false, "line detector is silent");
+    if (!sighting_time_.fresh(now, 1000 * ms)) return reply(res, false, "line detector is silent");
     if (!cmd_pub_.getNumSubscribers()) return reply(res, false, "command switch is not connected");
     start_request_ = true;
     return reply(res, true, "searching");
@@ -209,8 +209,9 @@ class Node {
   }
 
   void candidates(const LineCandidates& m) {
+    const auto now = clock();
     candidates_ = m;
-    candidates_time_ = clock().control;
+    candidates_time_ = now.control;
   }
 
   // Choose the target wire among the detector candidates. Only while nothing is running. The
@@ -234,13 +235,15 @@ class Node {
     }
     if (!std::isfinite(req.foot.x + req.foot.y + req.foot.z + req.yaw))
       return refuse("target is not finite");
-    if (candidates_time_ == 0 || now.control - candidates_time_ > 1000 * ms)
+    if (candidates_time_ == 0 || now.control < candidates_time_ ||
+        now.control - candidates_time_ > 1000 * ms)
       return refuse("no fresh candidate list from the detector");
     // The request must repeat a published candidate. Two candidates this close are ambiguous.
     const LineCandidate* match = nullptr;
     int matches = 0;
     const double sy = std::sin(req.yaw), cy = std::cos(req.yaw);
     for (const auto& c : candidates_.candidates) {
+      if (!std::isfinite(c.foot.x + c.foot.y + c.foot.z + c.yaw)) continue;
       const double dx = c.foot.x - req.foot.x, dy = c.foot.y - req.foot.y;
       const double across = -sy * dx + cy * dy;
       if (std::abs(across) <= 0.15 && std::abs(c.foot.z - req.foot.z) <= 0.15 &&

@@ -57,6 +57,8 @@ struct Bench {
 int main() {
   check(throws([] { Approach a{ApproachConfig()}; }), "a fence is mandatory");
   check(throws([] { auto c = config(); c.target_gap = 0.65; Approach a(c); }), "target too close to minimum");
+  check(throws([] { auto c = config(); c.target_gap = 0.90; Approach a(c); }), "target inside hover_gap_tol margin");
+  check(throws([] { auto c = config(); c.target_gap = c.max_target_gap + 0.1; Approach a(c); }), "target above max_target_gap");
   check(throws([] { auto c = config(); c.max_climb = std::nan(""); Approach a(c); }), "NaN limit");
 
   {
@@ -132,17 +134,70 @@ int main() {
     }
   }
   {
-    // The calibrated top point is transformed by the measured attitude.  A
-    // pitched vehicle therefore receives a different vehicle-height target
-    // while preserving the requested wire-to-top-point gap.
+    // Sustained tilt: trim_ brings the true world top point to target_gap with zero steady-state
+    // error, while the hard ceiling never relaxes above the level ceiling when tilted and still
+    // tightens if an off-center robot top tilts higher than level.
     Bench b;
     const auto c = config();
     b.in.vehicle.R = Eigen::AngleAxisd(0.3, V3::UnitY()).toRotationMatrix();
     b.until(Phase::hover);
+    for (int i = 0; i < 600; ++i) b.step();  // allow trim_ to settle under constant tilt
     const double top_z = (b.in.vehicle.R * c.robot_top_body).z();
     const double actual_gap = b.wire.z() - (b.out.setpoint.p.z() + top_z);
-    check(std::abs(actual_gap - c.target_gap) < 0.05,
-          "clearance target uses the tilted top point");
+    check(std::abs(actual_gap - c.target_gap) < 0.03 && std::abs(b.out.lateral) < 0.03,
+          "sustained tilt settles at requested wire-to-top gap and zero lateral error");
+
+    // Ceiling must not relax when centered top tilts down (cos(0.3) < 1).
+    const double level_ceiling = b.wire.z() - c.min_gap - c.gap_margin - c.robot_top_body.z();
+    const double target_low_z = b.out.setpoint.p.z() + c.min_gap + c.gap_margin + c.robot_top_body.z() - 0.005;
+    b.wire.z() = 0.5 * (b.wire.z() + target_low_z);  // two steps stay within jump_z (0.25 m)
+    b.step();
+    b.wire.z() = target_low_z;
+    b.step();
+    const double expected_level_ceil = b.wire.z() - c.min_gap - c.gap_margin - c.robot_top_body.z();
+    check(b.out.setpoint.p.z() <= expected_level_ceil + 1e-6 && expected_level_ceil < level_ceiling,
+          "tilted ceiling never relaxes above the level ceiling");
+
+    // Off-center forward top pitched nose-up (negative pitch around Y lifts +X) tightens ceiling.
+    auto oc = config();
+    oc.robot_top_body = V3(0.20, 0.0, 0.30);
+    Approach octrl(oc);
+    ApproachInput oin;
+    oin.odometry_ok = true;
+    oin.vehicle.p = oin.reference.p = V3(0, 0, 1.7);
+    oin.vehicle.R = Eigen::AngleAxisd(-0.3, V3::UnitY()).toRotationMatrix();  // nose up lifts +X
+    const double raised_top_z = (oin.vehicle.R * oc.robot_top_body).z();
+    ApproachOutput oout;
+    for (int i = 0; i < 20000 && oout.phase != Phase::hover; ++i) {
+      oin.stamp += 0.01;
+      oin.start = true;
+      Sighting s{oin.stamp, true, false, true, V3(oin.vehicle.p.x(), 0.3, 5.0), 0.0};
+      oin.sighting = s;
+      oout = octrl.update(oin);
+      if (oout.active) oin.vehicle.p = oout.setpoint.p, oin.vehicle.v = oout.setpoint.v;
+    }
+    check(oout.phase == Phase::hover, "off-center tilted vehicle reaches hover");
+    for (int i = 0; i < 600; ++i) {
+      oin.stamp += 0.01;
+      oin.sighting = Sighting{oin.stamp, true, false, true, V3(oin.vehicle.p.x(), 0.3, 5.0), 0.0};
+      oout = octrl.update(oin);
+      if (oout.active) oin.vehicle.p = oout.setpoint.p, oin.vehicle.v = oout.setpoint.v;
+    }
+    // Step the wire down once at 10 Hz so the Kalman filter tracks it, then drop into the raised
+    // off-center top margin (within jump_z) while the level-only ceiling still sits above cur_z.
+    oin.stamp += 0.1;
+    oin.sighting = Sighting{oin.stamp, true, false, true, V3(oin.vehicle.p.x(), 0.3, 4.78), 0.0};
+    oout = octrl.update(oin);
+    const double cur_z = oout.setpoint.p.z();
+    const double wz2 = cur_z + raised_top_z + oc.min_gap + oc.gap_margin - 0.02;
+    oin.stamp += 0.01;
+    oin.sighting = Sighting{oin.stamp, true, false, true, V3(oin.vehicle.p.x(), 0.3, wz2), 0.0};
+    oout = octrl.update(oin);
+    const double strict_ceil = wz2 - oc.min_gap - oc.gap_margin - raised_top_z;
+    const double level_ceil = wz2 - oc.min_gap - oc.gap_margin - oc.robot_top_body.z();
+    check(raised_top_z > oc.robot_top_body.z() + 0.03 && level_ceil > cur_z &&
+          oout.setpoint.p.z() <= strict_ceil + 1e-6 && oout.limited,
+          "off-center top tilted upward tightens hard ceiling");
   }
   {
     Bench b;
